@@ -1,5 +1,16 @@
 {
- "generated_at": "2026-12-01T05:42:52+09:00",
- "count": 0,
- "failed": []
+ "generated_at": "2026-12-01T08:43:19+09:00",
+ "count": 2,
+ "failed": [
+  {
+   "code": "CBSH",
+   "name": "Commerce Bancshares",
+   "reason": "RuntimeError: 거래일 부족(1일)"
+  },
+  {
+   "code": "TCBI",
+   "name": "Texas Capital Bancshares",
+   "reason": "RuntimeError: 거래일 부족(5일)"
+  }
+ ]
 }
