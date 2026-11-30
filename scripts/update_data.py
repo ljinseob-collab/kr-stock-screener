@@ -1326,6 +1326,8 @@ def run_us_update(args, log) -> None:
         return
     log("[미국] 미국주식 매물대 데이터 갱신 (update_us_data.py)")
     cmd = [sys.executable, us_script, "--workers", str(getattr(args, "workers", 8))]
+    if getattr(args, "force_us", False):
+        cmd.append("--force")
     if getattr(args, "quiet", False):
         cmd.append("--quiet")
     try:
@@ -1352,6 +1354,8 @@ def main() -> int:
     ap.add_argument("--quiet", action="store_true")
     ap.add_argument("--no-us", action="store_true",
                     help="끝에 이어서 도는 미국주식 데이터 갱신(update_us_data.py)을 생략")
+    ap.add_argument("--force-us", action="store_true",
+                    help="미국 데이터가 이미 최신 거래일이어도 강제로 다시 수집(장마감 후 종가 재수집용)")
     ap.add_argument("--resume", action="store_true",
                     help="같은 기준일의 수집 캐시(.cache/)가 있으면 이어서 수집")
     args = ap.parse_args()

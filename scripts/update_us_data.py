@@ -4,7 +4,8 @@
 · 3년 실적 · 배당 · 시총 · 주요 수익원 스크리너 데이터 생성기.
 
 데이터 소스 (모두 무료 공개 데이터, API 키 불필요)
-  1) 종목 목록   : S&P 500·S&P 400 — Wikipedia 구성종목 표 (+ 실패 시 GitHub datasets CSV)
+  1) 종목 목록   : S&P 500·S&P 400 — Wikipedia 구성종목 표 (+ 실패 시 GitHub datasets CSV,
+                   S&P 400은 마지막 성공 목록 캐시 scripts/us_sp400_cache.json)
                    NASDAQ 100 — slickcharts.com 구성종목 표
   2) 5년 일별    : Yahoo Finance chart API (range=5y, 수정주가 adjclose·거래량·배당 이벤트)
   3) 연간 실적   : Yahoo Finance fundamentals-timeseries (annualOperatingIncome·annualNetIncome)
@@ -73,6 +74,9 @@ CACHE_DIR = os.path.join(BASE_DIR, ".cache")
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
 SEC_UA = "Lee Jinseob leejinseob8@gmail.com"
+# 위키백과 robot policy 는 연락처가 있는 서술형 UA를 요구한다(브라우저 UA는 429 차단).
+WIKI_UA = ("kr-stock-screener/1.1 (personal stock screener; "
+           "https://github.com/ljinseob-collab/kr-stock-screener; leejinseob8@gmail.com)")
 
 CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{sym}?range=5y&interval=1d&events=div"
 TS_URL = ("https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/{sym}"
@@ -169,18 +173,36 @@ def norm_sym(sym: Any) -> str:
     return str(sym).strip().upper().replace(".", "-").replace("/", "-")
 
 
-def _wiki_tables(url: str):
+def _wiki_tables(url: str, ua: Optional[str] = None):
+    """구성종목 표 파싱. 429(자동요청 차단)는 잠시 쉬었다 다시 시도한다."""
     import io
     import pandas as pd
-    r = _session().get(url, timeout=40)
-    r.raise_for_status()
-    return pd.read_html(io.StringIO(r.text))
+    headers = {"User-Agent": ua or UA,
+               "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+               "Accept-Language": "en-US,en;q=0.9"}
+    last: Optional[Exception] = None
+    for attempt in range(4):
+        r = requests.get(url, headers=headers, timeout=40)
+        if r.status_code == 429 or r.status_code >= 500:
+            retry_after = r.headers.get("Retry-After", "")
+            try:
+                wait = float(retry_after)
+            except ValueError:
+                wait = 5.0 * (attempt + 1)
+            last = RuntimeError(f"HTTP {r.status_code} (재시도 {attempt + 1}/4, {wait:.0f}초 대기)")
+            if attempt < 3:
+                time.sleep(min(wait, 30))
+                continue
+            raise last
+        r.raise_for_status()
+        return pd.read_html(io.StringIO(r.text))
+    raise last or RuntimeError("Wikipedia 요청 실패")
 
 
 def fetch_sp500(log) -> Dict[str, Dict[str, Any]]:
     out: Dict[str, Dict[str, Any]] = {}
     try:
-        t = _wiki_tables(SP500_WIKI)[0]
+        t = _wiki_tables(SP500_WIKI, ua=WIKI_UA)[0]
         for _, row in t.iterrows():
             sym = norm_sym(row.get("Symbol"))
             if not sym:
@@ -208,9 +230,10 @@ def _cik(v: Any) -> Optional[int]:
 
 
 def fetch_sp400(log) -> Dict[str, Dict[str, Any]]:
+    """S&P 400 구성종목. Wikipedia가 막히면(429) 마지막 성공 목록 캐시로 대체한다."""
     out: Dict[str, Dict[str, Any]] = {}
     try:
-        t = _wiki_tables(SP400_WIKI)[0]
+        t = _wiki_tables(SP400_WIKI, ua=WIKI_UA)[0]
         for _, row in t.iterrows():
             sym = norm_sym(row.get("Symbol"))
             if not sym:
@@ -218,9 +241,53 @@ def fetch_sp400(log) -> Dict[str, Dict[str, Any]]:
             out[sym] = {"sym": sym, "name": str(row.get("Security") or sym).strip(),
                         "sp500": 0, "ndx": 0, "cik": None}
         log(f"  S&P 400 {len(out):,}종목 (Wikipedia)")
+        _save_sp400_cache(out)
     except Exception as exc:  # noqa: BLE001
-        log(f"  ! S&P 400 실패: {exc} (S&P 500·NASDAQ 100만으로 진행)")
+        log(f"  ! Wikipedia S&P 400 실패: {exc}")
+        out = _load_sp400_cache(log)
+        if out:
+            log("  → 캐시 목록으로 S&P 400 유지")
+        else:
+            log("  ! 캐시도 없음 (S&P 500·NASDAQ 100만으로 진행)")
     return out
+
+
+SP400_CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "us_sp400_cache.json")
+
+
+def _load_sp400_cache(log):
+    out: Dict[str, Dict[str, Any]] = {}
+    try:
+        with open(SP400_CACHE, encoding="utf-8") as f:
+            data = json.load(f)
+        for sym, name in (data.get("members") or {}).items():
+            s = norm_sym(sym)
+            if s:
+                out[s] = {"sym": s, "name": str(name or s).strip(),
+                          "sp500": 0, "ndx": 0, "cik": None}
+        if out:
+            log(f"  S&P 400 캐시 {len(out):,}종목 (기준 {data.get('as_of', '?')})")
+    except FileNotFoundError:
+        pass
+    except Exception as exc:  # noqa: BLE001
+        log(f"  ! S&P 400 캐시 읽기 실패: {exc}")
+    return out
+
+
+def _save_sp400_cache(out: Dict[str, Dict[str, Any]]) -> None:
+    """성공한 목록을 다음 실패에 대비해 남긴다."""
+    if not out:
+        return
+    try:
+        payload = {"as_of": date.today().isoformat(),
+                   "source": "Wikipedia List_of_S&P_400_companies",
+                   "members": {k: v["name"] for k, v in sorted(out.items())}}
+        tmp = SP400_CACHE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=0)
+        os.replace(tmp, SP400_CACHE)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def fetch_ndx(log) -> Dict[str, Dict[str, Any]]:
@@ -808,12 +875,51 @@ def last_us_session(log) -> Optional[str]:
         return None
 
 
-def existing_as_of() -> Optional[str]:
+def existing_meta() -> Dict[str, Any]:
     try:
         with open(os.path.join(DATA_DIR, "us_meta.json"), encoding="utf-8") as f:
-            return json.load(f).get("as_of")
+            return json.load(f) or {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def existing_as_of() -> Optional[str]:
+    return existing_meta().get("as_of")
+
+
+def _us_close_utc(day: str) -> Optional[datetime]:
+    """미국장 마감(16:00 뉴욕시간)을 UTC로."""
+    try:
+        from zoneinfo import ZoneInfo
+        d = datetime.strptime(day[:10], "%Y-%m-%d")
+        close = datetime(d.year, d.month, d.day, 16, 0, tzinfo=ZoneInfo("America/New_York"))
+        return close.astimezone(timezone.utc)
     except Exception:  # noqa: BLE001
         return None
+
+
+def data_is_final(meta: Dict[str, Any], session_last: str, log) -> bool:
+    """기존 데이터가 그 거래일 마감(16:00 ET) 뒤에 받은 것인지.
+
+    장중에 돌아간 실행(예: GitHub 크론 지연으로 한국시간 새벽 실행)의 값은
+    장중 스냅숏이라 종가가 아니다. 그런 데이터는 마감 전 생성으로 판별해 다시 받는다.
+    """
+    gen = meta.get("generated_at")
+    if not gen:
+        return True
+    try:
+        gen_dt = datetime.fromisoformat(str(gen))
+        if gen_dt.tzinfo is None:
+            gen_dt = gen_dt.replace(tzinfo=timezone(timedelta(hours=9)))
+    except Exception:  # noqa: BLE001
+        return True
+    close = _us_close_utc(session_last)
+    if close is None:
+        return True
+    if gen_dt.astimezone(timezone.utc) >= close:
+        return True
+    log(f"  기존 데이터({gen})가 {session_last} 장 마감 전 생성 → 종가로 다시 수집")
+    return False
 
 
 # ----------------------------------------------------------------------------
@@ -842,12 +948,14 @@ def main() -> int:
 
     log("[0/5] 미국장 최근 거래일 확인")
     session_last = last_us_session(log)
-    prev = existing_as_of()
+    prev_meta = existing_meta()
+    prev = prev_meta.get("as_of")
     if session_last:
         log(f"  최근 미국장 거래일 {session_last} · 기존 데이터 기준일 {prev or '없음'}")
         if prev and prev >= session_last and not args.force and not args.limit:
-            log("  이미 최신입니다. 갱신을 건너뜁니다 (--force 로 강제 갱신).")
-            return 0
+            if data_is_final(prev_meta, session_last, log):
+                log("  이미 최신입니다. 갱신을 건너뜁니다 (--force 로 강제 갱신).")
+                return 0
 
     universe = load_universe(log)
     if args.limit:
@@ -1006,6 +1114,8 @@ def main() -> int:
         import subprocess
         rel = [os.path.relpath(os.path.join(out_dir, n), BASE_DIR)
                for n in ("us_stocks.json", "us_meta.json", "us_failed.json", "us_extras")]
+        if os.path.exists(SP400_CACHE):
+            rel.append(os.path.relpath(SP400_CACHE, BASE_DIR))
         rel = [r for r in rel if not r.startswith("..")]
         try:
             subprocess.run(["git", "add", "--"] + rel, cwd=BASE_DIR, check=False, timeout=180)
