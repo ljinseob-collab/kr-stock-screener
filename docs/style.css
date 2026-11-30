@@ -106,6 +106,20 @@ body[data-tab="kr"] .preset-us{display:none}
 }
 .status.warn{background:var(--warn-soft);border-color:var(--star-line);color:var(--warn)}
 
+/* ---------- 🪙 알파코인 바로가기 ---------- */
+.coin-link{
+  display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;
+  font-size:13.5px;font-weight:750;letter-spacing:-.01em;text-decoration:none;
+  padding:7px 13px;border-radius:999px;
+  background:#fff8e1;border:1px solid #f0d27a;color:#8a6200;
+  transition:background .12s,border-color .12s,transform .05s;
+}
+.coin-link:hover{background:#fdefc0;border-color:#e0b93f;color:#6f4f00}
+.coin-link:active{transform:translateY(1px)}
+@media (max-width:900px){
+  .coin-link{font-size:12.5px;padding:6px 11px}
+}
+
 main{max-width:1280px;margin:0 auto;padding:16px 20px 48px}
 
 /* ---------- presets ---------- */
@@ -602,6 +616,8 @@ a.ri .ri-t{color:var(--ink-2)}
 
 /* ---------- 다크 모드 (시스템 설정을 그대로 따름) ---------- */
 @media (prefers-color-scheme: dark){
+  .coin-link{background:#2c2410;border-color:#4a3b0d;color:#f0c74a}
+  .coin-link:hover{background:#3b3013;border-color:#6b5512;color:#ffd964}
   :root{
     color-scheme:dark;
     --bg:#0b1220;
