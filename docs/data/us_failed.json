@@ -1,16 +1,16 @@
 {
- "generated_at": "2026-12-01T08:43:19+09:00",
+ "generated_at": "2026-12-02T17:37:14+09:00",
  "count": 2,
  "failed": [
   {
-   "code": "CBSH",
-   "name": "Commerce Bancshares",
-   "reason": "RuntimeError: 거래일 부족(1일)"
-  },
-  {
    "code": "TCBI",
    "name": "Texas Capital Bancshares",
-   "reason": "RuntimeError: 거래일 부족(5일)"
+   "reason": "RuntimeError: 거래일 부족(6일)"
+  },
+  {
+   "code": "VAL",
+   "name": "Valaris",
+   "reason": "RuntimeError: 거래일 부족(2일)"
   }
  ]
 }
