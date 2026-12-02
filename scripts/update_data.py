@@ -215,6 +215,49 @@ def fetch_kospi200(log) -> Dict[str, str]:
     return out
 
 
+FDR_LISTING_CSV = ("https://raw.githubusercontent.com/FinanceData/fdr_krx_data_cache/"
+                   "refs/heads/master/data/listing/krx/{date}.csv")
+LISTING_FALLBACK_DAYS = 10   # 대체 상장목록을 며칠 전까지 거슬러 찾을지
+
+
+def fetch_recent_listing_csv(log, days_back: int = LISTING_FALLBACK_DAYS):
+    """FinanceDataReader 의 KRX 상장목록 CSV 캐시가 당일 파일을 아직 올리지 않았을 때
+    (StockListing→HTTP Error 404) 가장 최근 영업일 CSV 로 대체한다.
+
+    상장 종목·상장주식수는 하루이틀 사이 거의 바뀌지 않으므로 종목 범위는 그대로 쓰고,
+    시가총액만 당일 종가 × 상장주식수로 다시 계산하도록 Marcap 을 비워 둔다(build_stock).
+    """
+    import io as _io
+    import pandas as pd
+
+    today = datetime.now(timezone(timedelta(hours=9))).date()
+    for i in range(1, days_back + 1):
+        d = (today - timedelta(days=i)).isoformat()
+        url = FDR_LISTING_CSV.format(date=d)
+        try:
+            r = requests.get(url, timeout=30)
+        except Exception as exc:  # noqa: BLE001 - 네트워크 오류는 다음 날짜로 넘어간다
+            log(f"  ! 상장목록 대체 소스({d}) 접속 실패: {exc.__class__.__name__}")
+            continue
+        if r.status_code != 200 or len(r.text) < 1000:
+            continue
+        try:
+            df = pd.read_csv(_io.StringIO(r.text), index_col=0,
+                             dtype={"Code": str, "Dept": str, "ChangeCode": str, "MarketId": str})
+        except Exception as exc:  # noqa: BLE001 - 형식이 다르면 다음 날짜로
+            log(f"  ! 상장목록 대체 소스({d}) 파싱 실패: {exc.__class__.__name__}")
+            continue
+        if df is None or len(df) == 0:
+            continue
+        if "Marcap" in df.columns:
+            df["Marcap"] = 0.0      # 당일 종가로 시총을 다시 계산하게 한다
+        df = df.reset_index(drop=True)
+        df.attrs = {"exchange": "KRX", "source": "KRX", "data": "LISTINGS"}
+        log(f"  상장목록 대체: {d} CSV {len(df):,}건 사용 (시총은 당일 종가로 재계산)")
+        return df
+    return None
+
+
 def load_universe(log, k200: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
     import FinanceDataReader as fdr
 
@@ -226,7 +269,13 @@ def load_universe(log, k200: Optional[Dict[str, str]] = None) -> List[Dict[str, 
             raise HttpError("StockListing('KRX') 결과가 비었습니다")
         return df
 
-    df = with_retry(fetch, tries=4, base_delay=2.0)
+    try:
+        df = with_retry(fetch, tries=4, base_delay=2.0)
+    except Exception as exc:  # noqa: BLE001 - 상장목록 캐시 장애면 최근 CSV 로 대체
+        log(f"  ! 상장 목록 수신 실패({exc.__class__.__name__}: {exc}) — 최근 영업일 CSV 로 대체 시도")
+        df = fetch_recent_listing_csv(log)
+        if df is None:
+            raise
     log(f"상장 목록 원본 {len(df):,}건 수신")
 
     rows: List[Dict[str, Any]] = []
