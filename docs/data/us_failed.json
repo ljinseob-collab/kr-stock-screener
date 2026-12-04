@@ -1,6 +1,6 @@
 {
- "generated_at": "2026-12-03T17:32:04+09:00",
- "count": 3,
+ "generated_at": "2026-12-04T17:30:42+09:00",
+ "count": 4,
  "failed": [
   {
    "code": "AES",
@@ -10,7 +10,12 @@
   {
    "code": "TCBI",
    "name": "Texas Capital Bancshares",
-   "reason": "RuntimeError: 거래일 부족(7일)"
+   "reason": "RuntimeError: 거래일 부족(8일)"
+  },
+  {
+   "code": "TECH",
+   "name": "Bio-Techne",
+   "reason": "RuntimeError: 거래일 부족(1일)"
   },
   {
    "code": "VAL",
