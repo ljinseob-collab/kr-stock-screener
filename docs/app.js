@@ -1095,6 +1095,10 @@ loadTab('kr').then(() => {
   initFilterToggle();
   if (state.meta) filterRows();   // 저장된 관심종목 별 표시 반영
   updateWatchCount();
+  /* 공유·바로가기 링크: ?view=perf 또는 #perf 로 열면 성과 검증 화면부터 */
+  if (new URLSearchParams(location.search).get('view') === 'perf' || location.hash === '#perf') {
+    openPerf();
+  }
 }).catch(err => {
   setStatus('데이터를 불러오지 못했습니다: ' + err.message, true);
   console.error(err);
