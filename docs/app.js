@@ -226,6 +226,8 @@ function activateTab(tab) {
   filterRows();
   updateWatchCount();
   updateThLabels();
+  /* 성과 검증 화면을 열어 둔 채 데이터가 도착하면 화면 표시를 되돌린다 */
+  if (document.body.dataset.view === 'perf') openPerf();
 }
 
 function setIndexOptions() {
@@ -1090,15 +1092,15 @@ function bindEvents() {
 
 /* 시작: 국내 탭 로드 → 이벤트 연결 */
 bindEvents();
+/* ?view=perf · #perf 바로가기: 종목 데이터(2.5MB)를 기다리지 않고 성과 검증부터 연다 */
+const PERF_DEEP = new URLSearchParams(location.search).get('view') === 'perf' || location.hash === '#perf';
+if (PERF_DEEP) openPerf();
 loadTab('kr').then(() => {
   loadWatch();
   initFilterToggle();
   if (state.meta) filterRows();   // 저장된 관심종목 별 표시 반영
   updateWatchCount();
-  /* 공유·바로가기 링크: ?view=perf 또는 #perf 로 열면 성과 검증 화면부터 */
-  if (new URLSearchParams(location.search).get('view') === 'perf' || location.hash === '#perf') {
-    openPerf();
-  }
+  if (PERF_DEEP) openPerf();
 }).catch(err => {
   setStatus('데이터를 불러오지 못했습니다: ' + err.message, true);
   console.error(err);
@@ -1110,7 +1112,7 @@ loadTab('kr').then(() => {
    · 조건 계산은 서버(scripts/performance.py)가 하고 이 화면은 표시만 한다
    · 📸 지금 시점 기록: 보고 있는 목록·가격을 이 브라우저(localStorage)에 저장
    ===================================================================== */
-const PERF_V = '20261206d';
+const PERF_V = '20261206e';
 const PERF_SNAP_KEY = 'krscreener.perf.snaps.v1';
 const PERF_WINDOWS = [1, 3, 7, 14, 30];
 const PERF_COLORS = ['#2f45d0', '#e11d48', '#0ea5e9', '#16a34a', '#f59e0b',
