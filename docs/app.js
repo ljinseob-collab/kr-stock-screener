@@ -1112,7 +1112,7 @@ loadTab('kr').then(() => {
    · 조건 계산은 서버(scripts/performance.py)가 하고 이 화면은 표시만 한다
    · 📸 지금 시점 기록: 보고 있는 목록·가격을 이 브라우저(localStorage)에 저장
    ===================================================================== */
-const PERF_V = '20261206e';
+const PERF_V = '20261206f';
 const PERF_SNAP_KEY = 'krscreener.perf.snaps.v1';
 const PERF_WINDOWS = [1, 3, 7, 14, 30];
 const PERF_COLORS = ['#2f45d0', '#e11d48', '#0ea5e9', '#16a34a', '#f59e0b',
@@ -1452,8 +1452,8 @@ function renderPerfSnapshot() {
   const body = document.getElementById('perf-snap-body');
   const sum = document.getElementById('perf-snap-sum');
   const wins = PERF_WINDOWS.filter(w => rows.some(r => r.r[w] !== undefined));
-  head.innerHTML = '<th>종목</th><th>그날 종가</th><th>현재가</th><th>수익률</th><th>최고</th><th>최저</th>' +
-    wins.map(w => `<th>+${w}일</th>`).join('');
+  head.innerHTML = '<th>종목</th><th>그날 종가</th><th>현재가</th><th>수익률</th>' +
+    '<th class="opt">최고</th><th class="opt">최저</th>' + wins.map(w => `<th>+${w}일</th>`).join('');
   if (!rows.length) {
     sum.innerHTML = `<span class="perf-dim">${PERF.date} · ${esc(def.label)} — 그날 이 조건에 걸린 종목이 없습니다.</span>`;
     body.innerHTML = '<tr><td colspan="' + (6 + wins.length) + '" class="perf-empty">조건을 바꾸거나 다른 날짜를 골라 보세요.</td></tr>';
@@ -1482,8 +1482,8 @@ function renderPerfSnapshot() {
     <td>${perfPrice(r.e, m.m || PERF.market)}</td>
     <td>${perfPrice(r.cur === null ? r.e : r.e * (1 + r.cur / 100), PERF.market)}</td>
     <td class="${pctCls(r.cur)}">${pctTxt(r.cur)}</td>
-    <td class="${pctCls(r.best)}">${pctTxt(r.best)}</td>
-    <td class="${pctCls(r.worst)}">${pctTxt(r.worst)}</td>
+    <td class="opt ${pctCls(r.best)}">${pctTxt(r.best)}</td>
+    <td class="opt ${pctCls(r.worst)}">${pctTxt(r.worst)}</td>
     ${wins.map(w => `<td class="${pctCls(r.r[w])}">${pctTxt(r.r[w])}</td>`).join('')}
   </tr>`).join('') +
     (list.length > LIMIT ? `<tr><td colspan="${6 + wins.length}" class="perf-dim">${nf.format(list.length - LIMIT)}종목 더 있습니다 — 정렬을 바꿔 보세요.</td></tr>` : '');

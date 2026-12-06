@@ -794,6 +794,10 @@ body[data-view="perf"] #perf-view{display:block}
   .perf-card{padding:12px 12px}
   .perf-title{font-size:18px}
   .perf-table{font-size:12px;min-width:600px}
+  /* 좁은 화면: 스냅샷 표는 종목·그날·현재·수익률만 남기고 최고·최저는 숨긴다 */
+  .perf-table.perf-snap{min-width:0}
+  .perf-table.perf-snap .opt{display:none}
+  .perf-table th,.perf-table td{padding:7px 6px}
   .perf-head{gap:8px}
   .perf-market{width:100%}
   .perf-market .seg-btn{flex:1}
