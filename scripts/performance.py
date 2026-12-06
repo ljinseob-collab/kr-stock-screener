@@ -23,6 +23,7 @@ import json
 import os
 import re
 import statistics
+from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 WINDOWS: Tuple[int, ...] = (1, 3, 7, 14, 30)   # 거래일(기록된 스냅샷 날짜 기준) 오프셋
@@ -58,6 +59,8 @@ KR_SIGNALS: List[Tuple[str, str, str]] = [
     ("div3",   "고배당 3%↑",             "배당수익률 3% 이상"),
     ("divlow", "고배당 + 바닥권",        "배당 3%↑ · 매물대 누적 30% 이하"),
     ("disc",   "공시 이벤트",            "최근 5일 내 자사주·소각·수주·실적·계약·배당·유증 공시"),
+    ("rsibounce", "과매도 반등(RSI↗)",   "RSI≤35 · 전일 대비 상승 전환(rsiDir=up)"),
+    ("vol15",  "거래량 1.5배+",           "당일 거래량 ≥ 직전 20거래일 평균의 1.5배"),
 ]
 
 US_SIGNALS: List[Tuple[str, str, str]] = [
@@ -71,6 +74,8 @@ US_SIGNALS: List[Tuple[str, str, str]] = [
     ("value",  "저평가 흑자주",          "3년 흑자 · 영업익×10<시총"),
     ("div3",   "고배당 3%↑",             "배당수익률 3% 이상"),
     ("divlow", "고배당 + 바닥권",        "배당 3%↑ · 매물대 누적 30% 이하"),
+    ("rsibounce", "과매도 반등(RSI↗)",   "RSI≤35 · 전일 대비 상승 전환(rsiDir=up)"),
+    ("vol15",  "거래량 1.5배+",           "당일 거래량 ≥ 직전 20거래일 평균의 1.5배"),
 ]
 
 SIGNALS: Dict[str, List[Tuple[str, str, str]]] = {"kr": KR_SIGNALS, "us": US_SIGNALS}
@@ -180,6 +185,9 @@ def build_panel(market: str, stocks: Sequence[Dict[str, Any]], as_of: str,
     sig_ids = [sid for sid, _, _ in SIGNALS[market]]
     sets: Dict[str, List[int]] = {sid: [] for sid in sig_ids}
     code, name, p, rsi, cum, poc, vwap, dy, dps, mc, mult, chg = ([] for _ in range(12))
+    rsi_delta: List[Optional[float]] = []
+    rsi_dir: List[Optional[str]] = []
+    volr: List[Optional[float]] = []
     fs: List[str] = []
     f_pass, f_ix, f_mkt = [], [], []
     badges: Dict[str, str] = {}
@@ -192,9 +200,15 @@ def build_panel(market: str, stocks: Sequence[Dict[str, Any]], as_of: str,
         c = _num(v.get("cum"))
         vw = _num(v.get("vwap"))
         r = _num(s.get("rsi"), 1)
+        rd = _num(s.get("rsiDelta"), 1)
+        rdir = s.get("rsiDir") if s.get("rsiDir") in ("up", "down", "flat") else None
+        vr = _num(s.get("volRatio20"), 2)
         pocv = _num(v.get("poc"))
         p.append(round(price) if market == "kr" else round(price, 2))
         rsi.append(r)
+        rsi_delta.append(rd)
+        rsi_dir.append(rdir)
+        volr.append(vr)
         cum.append(None if c is None else int(round(c)))
         poc.append(None if pocv is None else (round(pocv) if market == "kr" else round(pocv, 2)))
         vwap.append(None if vw is None else (round(vw) if market == "kr" else round(vw, 2)))
@@ -236,6 +250,10 @@ def build_panel(market: str, stocks: Sequence[Dict[str, Any]], as_of: str,
             sets["vplow"].append(i)
         if rsi30:
             sets["rsi30"].append(i)
+        if rsi35 and rdir == "up":
+            sets["rsibounce"].append(i)
+        if vr is not None and vr >= 1.5:
+            sets["vol15"].append(i)
         if below_vwap:
             sets["vwap"].append(i)
         if opx == "green":
@@ -259,6 +277,9 @@ def build_panel(market: str, stocks: Sequence[Dict[str, Any]], as_of: str,
         "p": p,              # 종가
         "chg": chg,          # 전일 대비 등락률(%)
         "rsi": rsi,          # RSI(14)
+        "rsiDelta": rsi_delta,   # 전일 대비 RSI 변화량
+        "rsiDir": rsi_dir,       # RSI 방향 up/down/flat
+        "volRatio20": volr,      # 20일 평균 대비 거래량 배수
         "cum": cum,          # 5년 매물대 누적 백분위(현재가 이하 거래량 비중, 낮을수록 바닥권)
         "poc": poc,          # 최대 매물대 가격 (POC 대비 % = p/poc-1)
         "vwap": vwap,        # 5년 평균단가
@@ -296,6 +317,48 @@ def write_history(docs_dir: str, panel: Dict[str, Any], generated_at: str) -> st
 
 def names_path(docs_dir: str, market: str) -> str:
     return os.path.join(docs_dir, "history", market, "names.json")
+
+
+def index_path(docs_dir: str, market: str) -> str:
+    return os.path.join(docs_dir, "history", market, "index.json")
+
+
+HISTORY_COLUMNS = ["p", "chg", "rsi", "rsiDelta", "rsiDir", "cum", "poc",
+                   "vwap", "volRatio20", "flag", "sig"]
+
+
+def history_dates(docs_dir: str, market: str) -> List[str]:
+    """history/{market}/ 아래에 실제로 있는 날짜 파일 목록(오래된 순)."""
+    base = os.path.join(docs_dir, "history", market)
+    out: List[str] = []
+    if not os.path.isdir(base):
+        return out
+    for month in sorted(os.listdir(base)):
+        mdir = os.path.join(base, month)
+        if not os.path.isdir(mdir):
+            continue
+        for fn in os.listdir(mdir):
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}\.json", fn):
+                out.append(fn[:-5])
+    return sorted(set(out))
+
+
+def write_index(docs_dir: str, market: str) -> str:
+    """브라우저가 날짜 목록을 바로 알 수 있게 history/{market}/index.json 을 쓴다."""
+    path = index_path(docs_dir, market)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    payload = {
+        "format": 2,
+        "market": market,
+        "dates": history_dates(docs_dir, market),
+        "columns": HISTORY_COLUMNS,
+        "updated": datetime.now().astimezone().isoformat(timespec="seconds"),
+    }
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
+    os.replace(tmp, path)
+    return path
 
 
 def write_names(docs_dir: str, panel: Dict[str, Any]) -> str:
@@ -514,6 +577,7 @@ def record(market: str, stocks: Sequence[Dict[str, Any]], as_of: str, generated_
     panel = build_panel(market, stocks, as_of, extras)
     hpath = write_history(docs_dir, panel, generated_at)
     write_names(docs_dir, panel)
+    write_index(docs_dir, market)
     perf_path = os.path.join(docs_dir, "performance.json")
     perf = load_perf(perf_path)
     update_perf(perf, market, panel)
@@ -556,3 +620,121 @@ def stage_in_ci(paths: Iterable[str], base_dir: str, log=print) -> None:
         log(f"  CI: 성과 기록 스테이징 ({len(rel)}개 파일)")
     except Exception as exc:  # noqa: BLE001 - 커밋 단계는 워크플로우가 처리
         log(f"  CI: 성과 기록 스테이징 생략 ({exc})")
+
+
+# ---------------------------------------------------------------------------
+# 4) 과거 이력 보충(백필) — 한 번 돌려 기존 history/*.json 에 전일 대비 RSI 값을 채운다
+# ---------------------------------------------------------------------------
+
+def _read_json(path: str) -> Optional[Dict[str, Any]]:
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _write_json(path: str, data: Dict[str, Any]) -> None:
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+    os.replace(tmp, path)
+
+
+def backfill(docs_dir: str, markets: Sequence[str] = ("kr", "us"),
+             perf_path: Optional[str] = None, log=print) -> None:
+    """기존 하루치 기록에 전일 대비 RSI(rsiDelta·rsiDir)를 채우고,
+    performance.json 의 과매도 반등·거래량 배수 조건 집계를 가능한 날짜만큼 다시 계산한다.
+
+    · rsiDelta: 같은 종목코드의 직전 기록일 RSI 와 비교해 계산(원본 데이터 없이 가능)
+    · volRatio20: 과거 파일에는 거래량 시계열이 없어 새로 채울 수 없다(새 기록부터 쌓임)
+    """
+    perf_path = perf_path or os.path.join(docs_dir, "performance.json")
+    perf = _read_json(perf_path) if os.path.exists(perf_path) else None
+
+    for market in markets:
+        dates = history_dates(docs_dir, market)
+        if not dates:
+            log(f"  [{market}] 이력 파일이 없습니다")
+            continue
+        prev: Optional[Dict[str, Any]] = None
+        for d in dates:
+            path = history_path(docs_dir, market, d)
+            panel = _read_json(path)
+            if not panel:
+                continue
+            codes: List[str] = panel.get("code") or []
+            rsi: List[Any] = panel.get("rsi") or []
+            # 이미 수집 때 계산해 둔 값(최신 기록일)은 그대로 둔다 — 그날 실제 직전 거래일 RSI 로
+            # 계산한 값이라, 기록일끼리 비교하는 백필 값보다 정확하다(수정주가 소급 반영 차이).
+            have = any(v is not None for v in (panel.get("rsiDelta") or []))
+            if prev is None:
+                if "rsiDelta" not in panel:
+                    panel["rsiDelta"] = [None] * len(codes)
+                    panel["rsiDir"] = [None] * len(codes)
+                    _write_json(path, panel)
+            elif not have:
+                pcode: List[str] = prev.get("code") or []
+                prsi: List[Any] = prev.get("rsi") or []
+                pmap = {c: i for i, c in enumerate(pcode)}
+                delta: List[Optional[float]] = []
+                dirs: List[Optional[str]] = []
+                for i, c in enumerate(codes):
+                    cur = rsi[i] if i < len(rsi) else None
+                    j = pmap.get(c)
+                    prv = prsi[j] if (j is not None and j < len(prsi)) else None
+                    if cur is None or prv is None:
+                        delta.append(None)
+                        dirs.append(None)
+                    else:
+                        dv = round(float(cur) - float(prv), 1)
+                        delta.append(dv)
+                        dirs.append("up" if dv > 0 else ("down" if dv < 0 else "flat"))
+                panel["rsiDelta"] = delta
+                panel["rsiDir"] = dirs
+                _write_json(path, panel)
+            prev = panel
+        write_index(docs_dir, market)
+        log(f"  [{market}] 이력 {len(dates)}일 rsiDelta·rsiDir 보충 · index.json 갱신")
+
+        if perf is None or not isinstance(perf.get(market), dict):
+            continue
+        blk = perf[market]
+        pos = {c: i for i, c in enumerate(blk.get("codes") or [])}
+        blk["signal_defs"] = [{"id": sid, "label": label, "hint": hint}
+                              for sid, label, hint in SIGNALS[market]]
+        for d in blk.get("dates") or []:
+            panel = _read_json(history_path(docs_dir, market, d))
+            if not panel:
+                continue
+            codes = panel.get("code") or []
+            rsi = panel.get("rsi") or []
+            dirs = panel.get("rsiDir") or []
+            volr = panel.get("volRatio20") or []
+            sets = blk["sets"].setdefault(d, {})
+            if any(v is not None for v in dirs):
+                sets["rsibounce"] = [pos[c] for i, c in enumerate(codes)
+                                     if c in pos and i < len(rsi) and rsi[i] is not None
+                                     and 0 < float(rsi[i]) <= 35 and dirs[i] == "up"]
+            if any(v is not None for v in volr):
+                sets["vol15"] = [pos[c] for i, c in enumerate(codes)
+                                 if c in pos and i < len(volr) and volr[i] is not None
+                                 and float(volr[i]) >= 1.5]
+        blk["daily"], blk["summary"] = compute(blk)
+        save_perf(perf_path, perf, market=market)
+        last_dates = blk.get("dates") or []
+        nb = len(blk["sets"].get(last_dates[-1], {}).get("rsibounce", [])) if last_dates else 0
+        log(f"  [{market}] performance.json 조건 집계 갱신 (최신일 과매도 반등 {nb}종목)")
+
+
+if __name__ == "__main__":
+    import argparse
+
+    ap = argparse.ArgumentParser(description="성과 기록 보충 (history/*.json rsiDelta·rsiDir)")
+    ap.add_argument("--docs", default="docs/data", help="docs/data 경로")
+    ap.add_argument("--markets", default="kr,us")
+    ap.add_argument("--perf", default="", help="performance.json 경로 (기본 docs/data/performance.json)")
+    args = ap.parse_args()
+    backfill(args.docs, [m.strip() for m in args.markets.split(",") if m.strip()],
+             args.perf or None, log=print)

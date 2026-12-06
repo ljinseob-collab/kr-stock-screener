@@ -1155,6 +1155,64 @@ def rsi_wilder(closes: List[float], period: int = RSI_PERIOD) -> Optional[float]
     return 100.0 - (100.0 / (1.0 + rs))
 
 
+def rsi_series(closes: List[float], period: int = RSI_PERIOD) -> List[Optional[float]]:
+    """일별 RSI(14) 시계열. 첫 period+1 거래일까지는 None(계산 불가).
+
+    rsi_wilder 와 같은 와일더 평활을 매일 값으로 남긴다 — 전일 대비 RSI 변화량
+    (rsiDelta)과 방향(rsiDir)을 구하는 데 쓴다.
+    """
+    out: List[Optional[float]] = [None] * len(closes)
+    if len(closes) < period + 1:
+        return out
+    gains: List[float] = []
+    losses: List[float] = []
+    for i in range(1, len(closes)):
+        diff = closes[i] - closes[i - 1]
+        gains.append(max(diff, 0.0))
+        losses.append(max(-diff, 0.0))
+    avg_gain = sum(gains[:period]) / period
+    avg_loss = sum(losses[:period]) / period
+
+    def _rsi() -> float:
+        if avg_loss == 0:
+            return 100.0
+        rs = avg_gain / avg_loss
+        return 100.0 - (100.0 / (1.0 + rs))
+
+    out[period] = _rsi()
+    for i in range(period, len(gains)):
+        avg_gain = (avg_gain * (period - 1) + gains[i]) / period
+        avg_loss = (avg_loss * (period - 1) + losses[i]) / period
+        out[i + 1] = _rsi()
+    return out
+
+
+def rsi_trend(closes: List[float], period: int = RSI_PERIOD
+              ) -> Tuple[Optional[float], Optional[str]]:
+    """(전일 대비 RSI 변화량, 방향 up/down/flat). 1자리 반올림 값이 0이면 flat."""
+    series = rsi_series(closes, period)
+    if len(series) < 2:
+        return None, None
+    cur, prev = series[-1], series[-2]
+    if cur is None or prev is None:
+        return None, None
+    # 표시값(1자리)끼리 비교해야 화면·이력의 RSI 변화량과 항상 같아진다
+    delta = round(round(cur, 1) - round(prev, 1), 1)
+    direction = "up" if delta > 0 else ("down" if delta < 0 else "flat")
+    return delta, direction
+
+
+def vol_ratio20(volumes: List[float]) -> Optional[float]:
+    """당일 거래량 ÷ 직전 20거래일 평균 거래량(당일 제외). 21거래일 미만이면 None."""
+    if len(volumes) < 21:
+        return None
+    base = volumes[-21:-1]
+    avg = sum(base) / len(base)
+    if avg <= 0:
+        return None
+    return round(volumes[-1] / avg, 2)
+
+
 def volume_profile(rows: List[List[Any]], bins: int = BINS) -> Dict[str, Any]:
     """일별 종가·거래량 기반 매물대.
 
@@ -1297,6 +1355,17 @@ def build_stock(row: Dict[str, Any], start: str, end: str,
     rsi = rsi_wilder(closes)
     if rsi is not None:
         data["rsi"] = round(rsi, 1)
+
+    # RSI 방향성: 전일 대비 변화량·방향(과매도 반등 판단용)
+    rsi_delta, rsi_dir = rsi_trend(closes)
+    if rsi_delta is not None:
+        data["rsiDelta"] = rsi_delta
+        data["rsiDir"] = rsi_dir
+
+    # 20일 평균 대비 거래량 배수
+    vr = vol_ratio20([r[2] for r in rows])
+    if vr is not None:
+        data["volRatio20"] = vr
 
     if vps:
         data["vp"] = vps                      # {"1": {...}, ..., "5": {...}}
@@ -1558,6 +1627,8 @@ def main() -> int:
                 "누적 백분위는 현재가 이하 가격대에 쌓인 거래량 비율(낮을수록 매물대 하단)입니다.",
                 "평균단가는 선택한 기간 일별 종가의 거래량 가중평균(VWAP)입니다.",
                 "RSI(14)는 일별 종가 기준 와일더 방식입니다.",
+                "rsiDelta·rsiDir은 RSI(14)의 전일 대비 변화량과 방향(up/down/flat)입니다. RSI≤35이면서 rsiDir이 up이면 과매도 반등으로 봅니다.",
+                "volRatio20은 당일 거래량을 직전 20거래일 평균 거래량으로 나눈 배수입니다(2.1 = 20일 평균의 2.1배).",
                 "영업이익·순이익은 네이버 금융 연간 확정 실적(최근 3개 사업연도)입니다.",
                 "배당은 최근 확정 사업연도 주당배당금(dps)과 그 배당금을 현재가로 나눈 배당수익률(dy)입니다.",
                 "등락률(chg)은 일별 종가의 최근 두 거래일(전일 종가 대비) 기준이며, 코스피200(k200)은 네이버 금융 코스피200 구성종목 기준입니다.",

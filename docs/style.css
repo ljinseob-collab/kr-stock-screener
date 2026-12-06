@@ -326,9 +326,21 @@ body[data-tab="us"] .cell.name .code-line{flex:1 0 100%}
 
 /* rsi bar */
 .rsi{display:flex;flex-direction:column;align-items:flex-end;gap:3px}
+.rsi-line{display:flex;align-items:center;gap:2px;line-height:1}
 .rsi-val{font-weight:700}
 .rsi-val.cold{color:#0b7285}
 .rsi-val.hot{color:var(--up)}
+.rsi-dir{font-size:11.5px;font-weight:800;line-height:1;color:var(--muted);font-style:normal}
+.rsi-dir.up{color:var(--up)}
+.rsi-dir.down{color:var(--down)}
+.rsi-dir.flat{color:var(--muted)}
+.rsi-dir.bounce{background:var(--warn-soft);border:1px solid var(--star-line);color:var(--warn);border-radius:5px;padding:1px 3px;font-size:10.5px}
+.rsi-dir.lg{font-size:15px}
+.rsi-dir.lg.bounce{font-size:13px;padding:1px 5px}
+/* 20일 평균 대비 거래량 배지 */
+.vol-badge{font-size:10.5px;font-weight:750;line-height:1.3;letter-spacing:-.01em;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+.vol-badge.hot{color:#b25e09;background:#fff6e5;border:1px solid #ffe3b3;border-radius:5px;padding:0 4px}
+.vol-badge.lg{font-size:11.5px}
 .rsi-track{width:64px;max-width:100%;height:5px;border-radius:3px;background:var(--track);position:relative;overflow:hidden}
 .rsi-fill{position:absolute;top:0;bottom:0;border-radius:3px;background:linear-gradient(90deg,#6aa5ff,#2f45d0)}
 
@@ -691,6 +703,14 @@ a.ri .ri-t{color:var(--ink-2)}
   .revbox{background:linear-gradient(180deg,#16203a,var(--card-2));border-color:var(--accent-line)}
   .rsi-val.cold{color:#5ad4e0}
   .rsi-fill{background:linear-gradient(90deg,#7f9dff,#8a9cff)}
+  .vol-badge.hot{background:#3a2a0a;border-color:#6b4e13;color:#fbbf24}
+  .hist-tag{background:#1c2739;border-color:#2d3b54;color:#c4cedd}
+  .hist-tag.rsibounce{background:#3a2a0a;border-color:#6b4e13;color:#fbbf24}
+  .hist-tag.vol15{background:#0d3138;border-color:#175059;color:#5ad4e0}
+  .hist-tag.mine{background:#1e2b4e;border-color:#33456f;color:#aab6ff}
+  .hist-pos.low{color:#5ee9a8}
+  .hist-pos.mid{color:#fbbf24}
+  .hist-pos.high{color:#ff9494}
   .detail-backdrop{background:rgba(0,0,0,.62)}
   .detail-panel{box-shadow:-10px 0 40px rgba(0,0,0,.55)}
   .preset.active{background:#3b4fd6;border-color:#3b4fd6;color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.35)}
@@ -801,4 +821,54 @@ body[data-view="perf"] #perf-view{display:block}
   .perf-head{gap:8px}
   .perf-market{width:100%}
   .perf-market .seg-btn{flex:1}
+}
+
+/* ================= 📊 최근 이력 · 🔎 종목별 이력 검색 ================= */
+.hist{margin:0 0 6px}
+.hist-wrap{margin:0 -4px}
+.hist-table{min-width:620px;font-size:12.5px}
+.hist-table th,.hist-table td{padding:6px 8px}
+.hist-table td.hd-date{font-weight:700;font-variant-numeric:tabular-nums}
+.hist-table .hd{font-style:normal;margin-left:3px;font-weight:800}
+.hist-table .hd.up{color:var(--up)}
+.hist-table .hd.down{color:var(--down)}
+.hist-d{font-size:10.5px;color:var(--muted);margin-left:3px}
+.hist-pos{font-size:11px;font-weight:750;white-space:nowrap}
+.hist-pos.low{color:#067647}
+.hist-pos.mid{color:#b25e09}
+.hist-pos.high{color:#b42318}
+.hist-sigs{white-space:normal;min-width:150px;text-align:left}
+.hist-tag{
+  display:inline-block;font-size:10px;font-weight:700;line-height:1.45;
+  padding:1px 5px;margin:1px 3px 1px 0;border-radius:5px;
+  background:var(--card-3);border:1px solid var(--line);color:var(--ink-2);
+}
+.hist-tag.rsibounce{background:var(--warn-soft);border-color:var(--star-line);color:var(--warn)}
+.hist-tag.vol15{background:#e6f6fa;border-color:#c3e9f1;color:#0e7490}
+.hist-tag.mine{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent)}
+.hist-none{color:var(--muted)}
+.hist-note{font-size:11px;color:var(--muted);margin:6px 2px 0}
+
+.perf-hist-search{margin-bottom:9px}
+.perf-hist-search input{
+  width:100%;max-width:420px;border:1px solid var(--line);border-radius:10px;
+  background:var(--card-2);color:var(--ink);padding:9px 12px;font-size:13.5px;
+}
+.perf-hist-search input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--focus)}
+.perf-hist-hits{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.ph-hit{
+  display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);
+  background:var(--card-2);border-radius:999px;padding:5px 11px;font-size:12.5px;font-weight:650;
+}
+.ph-hit span{color:var(--muted);font-weight:500;font-size:11px}
+.ph-hit:hover{border-color:var(--line-strong)}
+.ph-hit.on{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent)}
+.perf-hist-head{display:flex;align-items:baseline;gap:8px;margin-bottom:6px;font-size:14px;flex-wrap:wrap}
+.perf-hist-head b{font-weight:800}
+.perf-hist-head span{font-size:12px}
+@media (max-width:900px){
+  .hist-table{min-width:0}
+  .hist-table .hist-opt{display:none}
+  .hist-table th,.hist-table td{padding:6px 5px}
+  .perf-hist-search input{max-width:none}
 }

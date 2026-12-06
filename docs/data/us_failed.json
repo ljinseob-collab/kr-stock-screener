@@ -1,16 +1,11 @@
 {
- "generated_at": "2026-12-05T01:36:22+09:00",
+ "generated_at": "2026-12-06T23:47:27+09:00",
  "count": 4,
  "failed": [
   {
-   "code": "AES",
-   "name": "AES Corporation",
+   "code": "SITM",
+   "name": "SiTime",
    "reason": "RuntimeError: 거래일 부족(1일)"
-  },
-  {
-   "code": "TCBI",
-   "name": "Texas Capital Bancshares",
-   "reason": "RuntimeError: 거래일 부족(8일)"
   },
   {
    "code": "TECH",
@@ -18,9 +13,14 @@
    "reason": "RuntimeError: 거래일 부족(1일)"
   },
   {
-   "code": "VAL",
-   "name": "Valaris",
-   "reason": "RuntimeError: 거래일 부족(2일)"
+   "code": "AES",
+   "name": "AES Corporation",
+   "reason": "RuntimeError: 거래일 부족(1일)"
+  },
+  {
+   "code": "TXCP[35]",
+   "name": "Texas Capital Bancshares",
+   "reason": "RuntimeError: HTTP 404"
   }
  ]
 }

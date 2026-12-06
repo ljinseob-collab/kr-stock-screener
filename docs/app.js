@@ -31,7 +31,8 @@ const state = {
   loading: false,
   filters: {
     market: 'all', profit: 'all', value: false, cum: 'all',
-    vwap: false, rsiMin: null, rsiMax: null, div: false, divMin: 0, q: '', sort: 'mc'
+    vwap: false, rsiMin: null, rsiMax: null, div: false, divMin: 0, q: '', sort: 'mc',
+    bounce: false, vol: false
   },
   preset: 'all',
   period: 5,      // 매물대 기준 기간(년): 1~5
@@ -132,6 +133,29 @@ const posBadge = cum => {
   return `<span class="pos-badge ${t.key}">${t.dot} ${t.label}</span>`;
 };
 const gapCls = v => (v === null || v === undefined) ? '' : (v <= 0 ? 'good' : 'high');
+
+/* ---------------- 새 지표: RSI 방향(↗↘) · 20일 평균 대비 거래량 ---------------- */
+const rsiDirOf = s => (s && (s.rsiDir === 'up' || s.rsiDir === 'down' || s.rsiDir === 'flat')) ? s.rsiDir : null;
+const isBounce = s => !!s && typeof s.rsi === 'number' && s.rsi > 0 && s.rsi <= 35 && rsiDirOf(s) === 'up';
+const hasVolSurge = s => !!s && typeof s.volRatio20 === 'number' && s.volRatio20 >= 1.5;
+
+function rsiArrow(s, big) {
+  const d = rsiDirOf(s);
+  if (!d) return '';
+  const arrow = d === 'up' ? '↗' : (d === 'down' ? '↘' : '→');
+  const dv = (typeof s.rsiDelta === 'number') ? (s.rsiDelta > 0 ? '+' : '') + s.rsiDelta.toFixed(1) : '';
+  const bounce = isBounce(s);
+  const title = `전일 대비 RSI ${dv || '변화 없음'}${bounce ? ' · 과매도 반등' : ''}`;
+  return `<span class="rsi-dir ${d}${bounce ? ' bounce' : ''}${big ? ' lg' : ''}" title="${title}" aria-label="${title}">${arrow}</span>`;
+}
+
+function volBadge(s, big) {
+  const v = s && s.volRatio20;
+  if (typeof v !== 'number' || Number.isNaN(v)) return '';
+  const hot = v >= 1.5;
+  return `<span class="vol-badge${hot ? ' hot' : ''}${big ? ' lg' : ''}"` +
+    ` title="당일 거래량 ÷ 직전 20거래일 평균 = ${v.toFixed(2)}배${hot ? ' (평균의 1.5배 이상)' : ''}">거래량 ${v.toFixed(1)}x</span>`;
+}
 
 /* 실적 4색: 🟢 3년 흑자 · 🔵 흑자전환 · 🟡 최근 적자 · 🔴 계속 적자 */
 const FIN_TXT = { green: '3년 흑자', blue: '흑자전환', yellow: '최근 적자', red: '계속 적자' };
@@ -264,12 +288,14 @@ function initMeta() {
     all: state.all.length,
     bottom: state.all.filter(s => (cumOf(s) ?? 100) <= 30 && s.rsi > 0 && s.rsi <= 35).length,
     mine: state.all.filter(isMine).length,
+    bounce: state.all.filter(isBounce).length,
     value: state.all.filter(s => { const op = finState(s, 1); return op && op.key === 'green' && s.pass === 1; }).length
   };
   const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = nf.format(v); };
   set('cnt-all', cnt.all);
   set('cnt-bottom', cnt.bottom);
   set('cnt-mine', cnt.mine);
+  set('cnt-bounce', cnt.bounce);
   set('cnt-value', cnt.value);
   updateWatchCount();
 }
@@ -377,6 +403,8 @@ function filterRows() {
     }
     if (q && !(s.n.toLowerCase().includes(q) || s.c.toLowerCase().includes(q)
       || (s.revShort || '').toLowerCase().includes(q))) return false;
+    if (f.bounce && !isBounce(s)) return false;
+    if (f.vol && !hasVolSurge(s)) return false;
     if (f.div && !(s.dps > 0)) return false;
     if (f.divMin > 0 && !((s.dy ?? 0) >= f.divMin)) return false;
     if (state.watchOnly && !state.watch.has(s.c)) return false;
@@ -391,6 +419,8 @@ function filterRows() {
     mult: (a, b) => ((a.mult ?? 1e9) - (b.mult ?? 1e9)) || ((b.mc || 0) - (a.mc || 0)),
     poc: (a, b) => ((pocGap(a) ?? 1e9) - (pocGap(b) ?? 1e9)),
     vwap: (a, b) => ((vwapGap(a) ?? 1e9) - (vwapGap(b) ?? 1e9)),
+    vol: (a, b) => ((b.volRatio20 ?? -1) - (a.volRatio20 ?? -1)) || ((b.mc || 0) - (a.mc || 0)),
+    rsiup: (a, b) => ((b.rsiDelta ?? -999) - (a.rsiDelta ?? -999)) || ((a.rsi ?? 101) - (b.rsi ?? 101)),
     name: (a, b) => a.n.localeCompare(b.n, 'ko')
   };
   out.sort(sorters[f.sort] || sorters.mc);
@@ -448,9 +478,12 @@ function rowHtml(s) {
       <span class="div-y ${s.dy >= 3 ? 'hi' : ''}">${fmtDy(s.dy)}</span>
       ${s.dps > 0 ? `<span class="sub">${fmtDps(s.dps)}</span>` : ''}
     </div>
-    <div class="cell num" data-label="RSI(14)">
-      <div class="rsi"><span class="rsi-val ${rsiCls}">${rsi ? rsi.toFixed(1) : '–'}</span>
-      <div class="rsi-track"><div class="rsi-fill" style="width:${rsiWidth}%"></div></div></div>
+    <div class="cell num" data-label="RSI(14)·거래량">
+      <div class="rsi">
+        <div class="rsi-line"><span class="rsi-val ${rsiCls}">${rsi ? rsi.toFixed(1) : '–'}</span>${rsiArrow(s)}</div>
+        <div class="rsi-track"><div class="rsi-fill" style="width:${rsiWidth}%"></div></div>
+        ${volBadge(s)}
+      </div>
     </div>
     <div class="cell num pos" data-label="매물대 위치" title="${state.period}년 거래량 누적 ${cumTxt}% · POC ${fmtPrice(vp.poc)}">
       <div class="vp-pos">${posBadge(cum)}
@@ -614,6 +647,141 @@ function siteHost(u) {
   try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return '기업 홈페이지'; }
 }
 
+/* ---------------- 📊 최근 이력 (history/{kr|us}/...) ----------------
+   하루치 기록은 컬럼 배열(code·p·chg·rsi·rsiDelta·rsiDir·volRatio20·cum·sig …)로 저장돼 있다.
+   index.json 으로 날짜 목록을 받고, 최근 HIST_MAX 일치 파일만 받아 캐시한다.
+   상세 모달의 '📊 최근 이력'과 성과 검증 탭의 '종목별 이력 검색'이 같은 캐시를 쓴다. */
+const HIST_MAX = 8;
+const HIST = { kr: null, us: null };
+const HIST_SIG_ORDER = ['rsibounce', 'vol15', 'mine', 'bottom', 'rsi30', 'vplow', 'value', 'vwap', 'op3', 'turn', 'div3', 'divlow', 'disc'];
+const HIST_SIG_LABEL = {
+  mine: '내 기준', bottom: '바닥+과매도', vplow: '바닥권', rsi30: 'RSI≤30',
+  rsibounce: '과매도 반등', vol15: '거래량 1.5x', vwap: '평균 이하', op3: '3년 흑자',
+  turn: '흑자전환', value: '저평가', div3: '배당 3%', divlow: '배당+바닥', disc: '공시'
+};
+
+function histCache(market) {
+  if (!HIST[market]) HIST[market] = { index: null, files: {}, names: null };
+  return HIST[market];
+}
+
+async function loadHistIndex(market) {
+  const h = histCache(market);
+  if (h.index) return h.index;
+  const res = await fetch(`data/history/${market}/index.json?v=${PERF_V}`, { cache: 'no-cache' });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  h.index = await res.json();
+  return h.index;
+}
+
+async function loadHistNames(market) {
+  const h = histCache(market);
+  if (h.names) return h.names;
+  const res = await fetch(`data/history/${market}/names.json?v=${PERF_V}`, { cache: 'no-cache' });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  h.names = await res.json();
+  return h.names;
+}
+
+async function loadHistFiles(market, limit = HIST_MAX) {
+  const idx = await loadHistIndex(market);
+  const dates = (idx.dates || []).slice(-limit);
+  const h = histCache(market);
+  const missing = dates.filter(d => !h.files[d]);
+  await Promise.all(missing.map(async d => {
+    const res = await fetch(`data/history/${market}/${d.slice(0, 7)}/${d}.json?v=${PERF_V}`, { cache: 'no-cache' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    h.files[d] = await res.json();
+  }));
+  return dates;
+}
+
+/* 한 종목의 날짜별 기록(최근 일자순) */
+function histSeries(market, code, dates) {
+  const h = histCache(market);
+  const out = [];
+  for (const d of [...dates].reverse()) {
+    const f = h.files[d];
+    if (!f || !f.code) continue;
+    const i = f.code.indexOf(code);
+    if (i < 0) continue;
+    const sigs = [];
+    for (const def of (f.defs || [])) {
+      const set = (f.sig || {})[def.id];
+      if (set && set.includes(i)) sigs.push(def.id);
+    }
+    out.push({
+      d,
+      p: f.p ? f.p[i] : null,
+      chg: f.chg ? f.chg[i] : null,
+      rsi: f.rsi ? f.rsi[i] : null,
+      delta: f.rsiDelta ? f.rsiDelta[i] : null,
+      dir: f.rsiDir ? f.rsiDir[i] : null,
+      cum: f.cum ? f.cum[i] : null,
+      vr: f.volRatio20 ? f.volRatio20[i] : null,
+      sigs
+    });
+  }
+  return out;
+}
+
+function histPrice(v, market) {
+  if (v === null || v === undefined) return '–';
+  return market === 'us' ? '$' + nfUSD.format(v) : nf.format(Math.round(v));
+}
+
+function histChips(sigs) {
+  if (!sigs.length) return '<span class="hist-none">–</span>';
+  const order = [...sigs].sort((a, b) => {
+    const ia = HIST_SIG_ORDER.indexOf(a), ib = HIST_SIG_ORDER.indexOf(b);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+  });
+  return order.map(id => `<span class="hist-tag ${id}">${esc(HIST_SIG_LABEL[id] || id)}</span>`).join('');
+}
+
+function histTable(rows, market) {
+  if (!rows.length) {
+    return '<p class="muted" style="font-size:13px">이 기간에 이 종목의 기록이 없습니다(신규 상장 등).</p>';
+  }
+  const hasVr = rows.some(r => typeof r.vr === 'number');
+  const body = rows.map(r => {
+    const t = posTier(r.cum);
+    const pos = t ? `<span class="hist-pos ${t.key}">${t.dot} ${r.cum}%</span>` : '<span class="hist-none">–</span>';
+    const dir = r.dir === 'up' ? '<i class="hd up">↗</i>' : (r.dir === 'down' ? '<i class="hd down">↘</i>' : '');
+    const dlt = (typeof r.delta === 'number') ? `<span class="hist-d">${r.delta > 0 ? '+' : ''}${r.delta.toFixed(1)}</span>` : '';
+    const vr = typeof r.vr === 'number'
+      ? `<span class="vol-badge${r.vr >= 1.5 ? ' hot' : ''}">${r.vr.toFixed(1)}x</span>`
+      : '<span class="hist-none">–</span>';
+    return `<tr>
+      <td class="hd-date">${r.d.slice(5)}</td>
+      <td>${histPrice(r.p, market)}</td>
+      <td class="${r.chg > 0 ? 'perf-pos' : (r.chg < 0 ? 'perf-neg' : '')}">${r.chg === null || r.chg === undefined ? '–' : (r.chg > 0 ? '+' : '') + r.chg.toFixed(2) + '%'}</td>
+      <td>${r.rsi === null || r.rsi === undefined ? '–' : r.rsi.toFixed(1)}${dir}${dlt}</td>
+      <td class="hist-opt">${pos}</td>
+      <td>${vr}</td>
+      <td class="hist-opt hist-sigs">${histChips(r.sigs)}</td>
+    </tr>`;
+  }).join('');
+  return `<div class="perf-table-wrap hist-wrap"><table class="perf-table hist-table">
+    <thead><tr><th>날짜</th><th>종가</th><th>등락률</th><th>RSI</th><th class="hist-opt">매물대(5년)</th><th>거래량</th><th class="hist-opt">통과 조건</th></tr></thead>
+    <tbody>${body}</tbody>
+  </table></div>` +
+    (hasVr ? '' : '<p class="hist-note">거래량 배수는 이 기록부터 쌓입니다(과거 파일에는 거래량 시계열이 없음).</p>');
+}
+
+async function loadDetailHistory(s) {
+  const panel = document.getElementById('detail');
+  const box = document.getElementById('d-hist');
+  if (!box) return;
+  try {
+    const dates = await loadHistFiles(state.tab);
+    if (!panel || panel.hidden || panel.dataset.code !== s.c) return;
+    box.innerHTML = histTable(histSeries(state.tab, s.c, dates), state.tab);
+  } catch (err) {
+    box.innerHTML = '<p class="muted rload">이력을 불러오지 못했습니다.</p>';
+  }
+}
+
 /* ---------------- 상세 패널 ---------------- */
 /* keepPos: 기간만 바꿀 때처럼 상세를 다시 그릴 때 스크롤·포커스를 건드리지 않는다 */
 function openDetail(code, keepPos) {
@@ -640,6 +808,7 @@ function openDetail(code, keepPos) {
     d.querySelector('.close').focus({ preventScroll: true });
   }
   loadExtras(s);
+  loadDetailHistory(s);
 }
 
 function closeDetail() {
@@ -670,7 +839,10 @@ function detailHtml(s) {
     <div class="dstat"><div class="k">POC (최대 매물대)</div><div class="v">${fmtPrice(vp.poc)}</div></div>
     <div class="dstat"><div class="k">시가총액</div><div class="v">${fmtCap(s.mc)}</div>
       ${isUS() ? `<div class="dsub">${usdKorean(s.mc)}</div>` : ''}</div>
-    <div class="dstat"><div class="k">RSI(14)</div><div class="v ${s.rsi >= 70 ? 'pos' : ''}">${s.rsi ? s.rsi.toFixed(1) : '–'}</div></div>
+    <div class="dstat"><div class="k">RSI(14) <span class="muted">· 전일 대비</span></div>
+      <div class="v ${s.rsi >= 70 ? 'pos' : ''}">${s.rsi ? s.rsi.toFixed(1) : '–'}${rsiArrow(s, true)}</div>
+      <div class="dsub">${typeof s.rsiDelta === 'number' ? (s.rsiDelta > 0 ? '+' : '') + s.rsiDelta.toFixed(1) : '–'}${isBounce(s) ? ' · 과매도 반등' : ''}${typeof s.volRatio20 === 'number' ? ' · ' + volBadge(s, true) : ''}</div>
+    </div>
     <div class="dstat"><div class="k">${P}년 평균단가</div><div class="v">${fmtPrice(vp.vwap)}<small>${fmtPct(vg)}</small></div></div>
     <div class="dstat span2">
       <div class="k">배당수익률 <span class="muted">· ${s.dps > 0 ? (isUS() ? '최근 1년 배당' : `${s.dvy}년 배당`) : '최근 사업연도'}</span></div>
@@ -749,6 +921,8 @@ function detailHtml(s) {
     ${finTable}
     <div class="section-title">시가총액 vs 영업이익×10</div>
     ${cmp}
+    <div class="section-title">📊 최근 이력 <span class="hint">성과 기록 · 날짜별 종가·RSI·매물대·거래량·통과 조건</span></div>
+    <div class="hist" id="d-hist"><p class="muted rload">이력 불러오는 중…</p></div>
     ${discBlock}
     ${newsBlock}
     ${links}
@@ -897,6 +1071,8 @@ function readFilters() {
   f.cum = document.getElementById('f-cum').value;
   f.vwap = document.getElementById('f-vwap').checked;
   f.div = document.getElementById('f-div').checked;
+  f.bounce = document.getElementById('f-bounce').checked;
+  f.vol = document.getElementById('f-vol').checked;
   f.q = document.getElementById('f-q').value;
   f.sort = document.getElementById('f-sort').value;
   f.divMin = Number(document.getElementById('f-divmin').value) || 0;
@@ -926,6 +1102,8 @@ function activeFilterCount() {
   if (f.div) n++;
   if (f.divMin > 0) n++;
   if (f.rsiMin !== null || f.rsiMax !== null) n++;   // 배당률 조건은 '상세 조건' 안에 있다
+  if (f.bounce) n++;
+  if (f.vol) n++;
   if (f.q.trim()) n++;
   return n;
 }
@@ -949,22 +1127,32 @@ function applyPreset(p, doRender = true) {
     set('f-cum', 'all'); check('f-vwap', false); check('f-div', false); set('f-divmin', '0');
     set('f-q', '');
     set('f-rsi-min', ''); set('f-rsi-max', '');
+    check('f-bounce', false); check('f-vol', false);
+  } else if (p === 'bounce') {
+    /* 과매도 반등: RSI≤35 이면서 전일 대비 상승 전환 */
+    set('f-market', 'all'); set('f-profit', 'all'); check('f-value', false);
+    set('f-cum', 'all'); check('f-vwap', false); check('f-div', false); set('f-divmin', '0');
+    set('f-q', ''); set('f-rsi-min', ''); set('f-rsi-max', '');
+    check('f-bounce', true); check('f-vol', false);
   } else if (p === 'bottom') {
     set('f-market', 'all'); set('f-profit', 'all'); check('f-value', false);
     set('f-cum', 'low'); check('f-vwap', false); check('f-div', false); set('f-divmin', '0');
     set('f-q', '');
     set('f-rsi-min', ''); set('f-rsi-max', '35');
+    check('f-bounce', false); check('f-vol', false);
   } else if (p === 'mine') {
     set('f-market', 'all'); set('f-profit', 'op3'); check('f-value', true);
     set('f-cum', 'low'); check('f-vwap', true); check('f-div', false); set('f-divmin', '0');
     set('f-q', '');
     set('f-rsi-min', ''); set('f-rsi-max', '35');
+    check('f-bounce', false); check('f-vol', false);
   } else if (p === 'value') {
     /* 저평가 흑자주: 3년 연속 흑자 + 영업이익×10 > 시가총액 */
     set('f-market', 'all'); set('f-profit', 'op3'); check('f-value', true);
     set('f-cum', 'all'); check('f-vwap', false); check('f-div', false); set('f-divmin', '0');
     set('f-q', '');
     set('f-rsi-min', ''); set('f-rsi-max', '');
+    check('f-bounce', false); check('f-vol', false);
   }
   setWatchOnly(false);
   setPreset(p);
@@ -1011,6 +1199,9 @@ function bindEvents() {
 
   document.querySelectorAll('.preset').forEach(btn =>
     btn.addEventListener('click', () => applyPreset(btn.dataset.preset)));
+
+  ['f-bounce', 'f-vol'].forEach(id =>
+    document.getElementById(id).addEventListener('change', () => { setPreset(''); readFilters(); filterRows(); }));
 
   ['f-market', 'f-profit', 'f-cum', 'f-sort', 'f-divmin'].forEach(id =>
     document.getElementById(id).addEventListener('change', () => { setPreset(''); readFilters(); filterRows(); }));
@@ -1112,7 +1303,7 @@ loadTab('kr').then(() => {
    · 조건 계산은 서버(scripts/performance.py)가 하고 이 화면은 표시만 한다
    · 📸 지금 시점 기록: 보고 있는 목록·가격을 이 브라우저(localStorage)에 저장
    ===================================================================== */
-const PERF_V = '20261206f';
+const PERF_V = '20261207a';
 const PERF_SNAP_KEY = 'krscreener.perf.snaps.v1';
 const PERF_WINDOWS = [1, 3, 7, 14, 30];
 const PERF_COLORS = ['#2f45d0', '#e11d48', '#0ea5e9', '#16a34a', '#f59e0b',
@@ -1223,6 +1414,7 @@ function renderPerf() {
     `최근 ${m.dates.length}회 기록(${d0}~${dN})의 종가로 계산했습니다.`;
   document.querySelectorAll('[data-perf-market]').forEach(b =>
     b.classList.toggle('active', b.dataset.perfMarket === PERF.market));
+  if (PERF_HIST.market !== PERF.market) perfHistReset(PERF.market);
 
   if (!m.dates.includes(PERF.date)) PERF.date = dN;
   if (!perfDefs().some(d => d.id === PERF.signal)) PERF.signal = perfDefs()[0] ? perfDefs()[0].id : 'mine';
@@ -1616,12 +1808,75 @@ function renderPerfManual() {
   });
 }
 
+/* ---------- 🔎 종목별 이력 검색 (history/ 기반) ---------- */
+const PERF_HIST = { q: '', code: null, market: null, timer: null };
+
+async function perfHistSearch() {
+  const hits = document.getElementById('perf-hist-hits');
+  if (!hits) return;
+  const q = PERF_HIST.q.trim().toLowerCase();
+  if (!q) {
+    hits.innerHTML = '';
+    return;
+  }
+  let names;
+  try {
+    names = await loadHistNames(PERF.market);
+  } catch (err) {
+    hits.innerHTML = '<p class="perf-empty">종목 목록을 불러오지 못했습니다.</p>';
+    return;
+  }
+  const found = Object.entries(names)
+    .filter(([c, n]) => String(n).toLowerCase().includes(q) || c.toLowerCase().startsWith(q))
+    .slice(0, 12);
+  if (!found.length) {
+    hits.innerHTML = `<p class="perf-empty">'${esc(PERF_HIST.q)}'에 맞는 ${PERF.market === 'us' ? '미국' : '국내'} 종목이 없습니다.</p>`;
+    return;
+  }
+  hits.innerHTML = found.map(([c, n]) =>
+    `<button type="button" class="ph-hit${PERF_HIST.code === c ? ' on' : ''}" data-hist-code="${esc(c)}">` +
+    `<b>${esc(n)}</b><span>${esc(c)}</span></button>`).join('');
+  hits.querySelectorAll('[data-hist-code]').forEach(b =>
+    b.addEventListener('click', () => perfHistShow(b.dataset.histCode)));
+}
+
+async function perfHistShow(code) {
+  PERF_HIST.code = code;
+  document.querySelectorAll('[data-hist-code]').forEach(b =>
+    b.classList.toggle('on', b.dataset.histCode === code));
+  const out = document.getElementById('perf-hist-out');
+  if (!out) return;
+  out.innerHTML = '<p class="perf-empty">이력 불러오는 중…</p>';
+  try {
+    const [names, dates] = await Promise.all([loadHistNames(PERF.market), loadHistFiles(PERF.market)]);
+    const rows = histSeries(PERF.market, code, dates);
+    out.innerHTML = `<div class="perf-hist-head"><b>${esc(names[code] || code)}</b>` +
+      `<span class="perf-dim">${esc(code)} · 최근 ${rows.length}회 기록</span></div>` +
+      histTable(rows, PERF.market);
+  } catch (err) {
+    out.innerHTML = '<p class="perf-empty">이력을 불러오지 못했습니다.</p>';
+  }
+}
+
+function perfHistReset(market) {
+  PERF_HIST.market = market;
+  PERF_HIST.code = null;
+  PERF_HIST.q = '';
+  const q = document.getElementById('perf-hist-q');
+  if (q) q.value = '';
+  const hits = document.getElementById('perf-hist-hits');
+  if (hits) hits.innerHTML = '';
+  const out = document.getElementById('perf-hist-out');
+  if (out) out.innerHTML = '<p class="perf-empty">위에서 종목을 검색해 고르면 날짜별 이력이 나옵니다.</p>';
+}
+
 function bindPerfEvents() {
   document.querySelectorAll('[data-perf-market]').forEach(b => b.addEventListener('click', () => {
     if (PERF.market === b.dataset.perfMarket) return;
     PERF.market = b.dataset.perfMarket;
     PERF.trendOn = new Set();
     PERF.date = null;
+    perfHistReset(PERF.market);
     if (PERF.data) renderPerf();
   }));
   document.getElementById('perf-date').addEventListener('change', e => {
@@ -1634,6 +1889,12 @@ function bindPerfEvents() {
   });
   document.getElementById('perf-sort').addEventListener('change', renderPerfSnapshot);
   document.getElementById('perf-snap-now').addEventListener('click', perfSnapNow);
+  const hq = document.getElementById('perf-hist-q');
+  if (hq) hq.addEventListener('input', () => {
+    PERF_HIST.q = hq.value;
+    clearTimeout(PERF_HIST.timer);
+    PERF_HIST.timer = setTimeout(perfHistSearch, 200);
+  });
 }
 
 bindPerfEvents();
