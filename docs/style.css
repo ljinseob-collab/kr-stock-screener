@@ -786,7 +786,11 @@ body[data-view="perf"] #perf-view{display:block}
 
 @media (max-width:900px){
   .perf-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .perf-bar{grid-template-columns:104px 1fr 52px 58px;font-size:11.5px;gap:7px}
+  .perf-kpi{padding:11px 12px}
+  .perf-kpi .v{white-space:normal;overflow:visible;text-overflow:clip;font-size:16px;line-height:1.25;word-break:keep-all}
+  .perf-kpi .s{white-space:normal;font-size:11px;line-height:1.3}
+  .perf-bar{grid-template-columns:98px 1fr 50px 56px;font-size:11px;gap:6px}
+  .perf-bar .ww{white-space:nowrap;font-size:10.5px}
   .perf-card{padding:12px 12px}
   .perf-title{font-size:18px}
   .perf-table{font-size:12px;min-width:600px}
