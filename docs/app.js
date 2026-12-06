@@ -998,7 +998,11 @@ function refreshFiltersToggle() {
 
 function bindEvents() {
   document.querySelectorAll('.tab').forEach(btn =>
-    btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
+    btn.addEventListener('click', () => {
+      if (btn.dataset.perf) { openPerf(); return; }
+      if (document.body.dataset.view === 'perf') closePerf();
+      switchTab(btn.dataset.tab);
+    }));
 
   document.querySelectorAll('.seg-btn[data-period]').forEach(btn =>
     btn.addEventListener('click', () => setPeriod(Number(btn.dataset.period))));
@@ -1095,3 +1099,526 @@ loadTab('kr').then(() => {
   setStatus('데이터를 불러오지 못했습니다: ' + err.message, true);
   console.error(err);
 });
+
+/* =====================================================================
+   📊 성과 검증 — 매일 기록한 스냅샷으로 조건·시점별 승률과 수익률 비교
+   · 데이터: data/performance.json (파이썬이 매일 갱신, 최근 20거래일)
+   · 조건 계산은 서버(scripts/performance.py)가 하고 이 화면은 표시만 한다
+   · 📸 지금 시점 기록: 보고 있는 목록·가격을 이 브라우저(localStorage)에 저장
+   ===================================================================== */
+const PERF_V = '20261206a';
+const PERF_SNAP_KEY = 'krscreener.perf.snaps.v1';
+const PERF_WINDOWS = [1, 3, 7, 14, 30];
+const PERF_COLORS = ['#2f45d0', '#e11d48', '#0ea5e9', '#16a34a', '#f59e0b',
+  '#7c3aed', '#0891b2', '#db2777', '#65a30d', '#475569', '#b45309'];
+const PERF = {
+  data: null,
+  market: 'kr',
+  sort: { key: 'avg', dir: -1 },
+  date: null,
+  signal: 'mine',
+  trendOn: new Set(),
+  loading: false
+};
+
+const perfM = () => (PERF.data ? PERF.data[PERF.market] : null);
+const perfDefs = () => (perfM() && perfM().signal_defs) || [];
+const perfDef = id => perfDefs().find(d => d.id === id) || { id, label: id, hint: '' };
+const pctTxt = v => (v === null || v === undefined || Number.isNaN(v)) ? '–'
+  : (v > 0 ? '+' : '') + v.toFixed(2) + '%';
+const pctCls = v => (v === null || v === undefined) ? 'perf-dim' : (v > 0 ? 'perf-pos' : (v < 0 ? 'perf-neg' : 'perf-dim'));
+const winCls = v => (v === null || v === undefined) ? 'perf-dim' : (v >= 60 ? 'perf-pos' : (v < 50 ? 'perf-neg' : ''));
+const perfPrice = (v, market) => (v === null || v === undefined) ? '–'
+  : (market === 'us' ? '$' + nfUSD.format(v) : nf.format(Math.round(v)));
+
+function perfStat(vals) {
+  const v = vals.filter(x => x !== null && x !== undefined && !Number.isNaN(x));
+  if (!v.length) return null;
+  const s = [...v].sort((a, b) => a - b);
+  const n = s.length;
+  const mid = n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2;
+  return {
+    n,
+    avg: v.reduce((a, b) => a + b, 0) / n,
+    med: mid,
+    win: v.filter(x => x > 0).length / n * 100,
+    best: s[n - 1],
+    worst: s[0]
+  };
+}
+
+async function ensurePerf() {
+  if (PERF.data || PERF.loading) return;
+  PERF.loading = true;
+  try {
+    const res = await fetch(`data/performance.json?v=${PERF_V}`, { cache: 'no-cache' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    PERF.data = await res.json();
+  } finally {
+    PERF.loading = false;
+  }
+}
+
+function openPerf() {
+  document.body.dataset.view = 'perf';
+  document.getElementById('perf-view').hidden = false;
+  document.querySelectorAll('.tab').forEach(b => {
+    const on = !!b.dataset.perf;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  document.querySelectorAll('[data-guide]').forEach(g => { g.hidden = true; });
+  document.getElementById('app-title').textContent = '📊 성과 검증';
+  document.getElementById('app-tagline').textContent = '조건·시점별 수익률과 승률 — 매일 기록한 종가 기준';
+  document.getElementById('foot-note').textContent = '기록은 매일 데이터 갱신 때 자동으로 쌓입니다';
+  document.title = '📊 성과 검증 · 조건·시점별 수익률과 승률';
+  setStatus('성과 기록 불러오는 중…');
+  ensurePerf().then(renderPerf).catch(err => {
+    setStatus('성과 기록을 불러오지 못했습니다: ' + err.message, true);
+    document.getElementById('perf-kpis').innerHTML =
+      '<div class="perf-empty">성과 기록(performance.json)을 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.</div>';
+  });
+}
+
+function closePerf() {
+  delete document.body.dataset.view;
+  const tab = state.tab;
+  const t = TABS[tab] || TABS.kr;
+  document.querySelectorAll('.tab').forEach(b => {
+    const on = b.dataset.tab === tab;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  document.querySelectorAll('[data-guide]').forEach(g => { g.hidden = g.dataset.guide !== tab; });
+  document.getElementById('app-title').textContent = t.title;
+  document.getElementById('app-tagline').textContent = t.tagline;
+  document.getElementById('foot-note').textContent = t.foot;
+  document.title = t.title + ' · 1~5년 매물대·재무·배당·RSI';
+  initMeta();
+}
+
+function renderPerf() {
+  const m = perfM();
+  if (!m || !m.dates || !m.dates.length) {
+    setStatus('아직 성과 기록이 없습니다', true);
+    document.getElementById('perf-kpis').innerHTML =
+      '<div class="perf-empty">아직 기록이 없습니다. 다음 데이터 갱신 때부터 쌓입니다.</div>';
+    document.getElementById('perf-summary-body').innerHTML = '';
+    document.getElementById('perf-bars').innerHTML = '';
+    document.getElementById('perf-trend').innerHTML = '';
+    document.getElementById('perf-legend').innerHTML = '';
+    document.getElementById('perf-snap-body').innerHTML = '';
+    return;
+  }
+  const d0 = m.dates[0], dN = m.dates[m.dates.length - 1];
+  setStatus(`성과 기록 ${m.as_of} · ${m.dates.length}회 (${d0}~${dN}) · 5년 매물대 기준`);
+  document.getElementById('perf-sub').textContent =
+    `${PERF.market === 'us' ? '미국' : '국내'} ${nf.format(m.codes.length)}종목 · 기준일 ${m.as_of} · ` +
+    `최근 ${m.dates.length}회 기록(${d0}~${dN})의 종가로 계산했습니다.`;
+  document.querySelectorAll('[data-perf-market]').forEach(b =>
+    b.classList.toggle('active', b.dataset.perfMarket === PERF.market));
+
+  if (!m.dates.includes(PERF.date)) PERF.date = dN;
+  if (!perfDefs().some(d => d.id === PERF.signal)) PERF.signal = perfDefs()[0] ? perfDefs()[0].id : 'mine';
+
+  renderPerfKpis();
+  renderPerfBars();
+  renderPerfSummary();
+  renderPerfTrend();
+  renderPerfSnapshot();
+  renderPerfManual();
+}
+
+function renderPerfKpis() {
+  const m = perfM();
+  const rows = perfDefs().map(d => ({ def: d, s: m.summary[d.id] })).filter(r => r.s && r.s.n >= 3);
+  const box = document.getElementById('perf-kpis');
+  if (!rows.length) {
+    box.innerHTML = '<div class="perf-empty">아직 계산할 기록이 모자랍니다(기준일이 2일 이상 필요).</div>';
+    return;
+  }
+  const byWin = [...rows].sort((a, b) => b.s.win - a.s.win || b.s.avg - a.s.avg)[0];
+  const byAvg = [...rows].sort((a, b) => b.s.avg - a.s.avg)[0];
+  const byWorst = [...rows].sort((a, b) => b.s.worst - a.s.worst)[0];
+  const nAll = rows.reduce((a, r) => a + r.s.n, 0);
+  const kpi = (k, v, s, cls) => `<div class="perf-kpi"><div class="k">${k}</div>` +
+    `<div class="v ${cls || ''}">${v}</div><div class="s">${s}</div></div>`;
+  box.innerHTML =
+    kpi('승률 1위 조건', esc(byWin.def.label), `승률 ${byWin.s.win.toFixed(1)}% · ${nf.format(byWin.s.n)}건`, 'perf-pos') +
+    kpi('평균 수익률 1위', esc(byAvg.def.label), `평균 ${pctTxt(byAvg.s.avg)} · ${nf.format(byAvg.s.n)}건`, pctCls(byAvg.s.avg)) +
+    kpi('손실이 가장 작은 조건', esc(byWorst.def.label), `최악 ${pctTxt(byWorst.s.worst)}`) +
+    kpi('기록 규모', nf.format(nAll) + '건', `${m.dates.length}회 기록 · ${nf.format(m.codes.length)}종목`);
+}
+
+function renderPerfBars() {
+  const m = perfM();
+  const box = document.getElementById('perf-bars');
+  const rows = perfDefs().map(d => ({ def: d, s: m.summary[d.id] })).filter(r => r.s && r.s.n);
+  if (!rows.length) { box.innerHTML = ''; return; }
+  const maxAbs = Math.max(1, ...rows.map(r => Math.abs(r.s.avg)));
+  rows.sort((a, b) => b.s.avg - a.s.avg);
+  box.innerHTML = rows.map(r => {
+    const width = Math.abs(r.s.avg) / maxAbs * 50;
+    const leftPct = r.s.avg >= 0 ? 50 : 50 - width;
+    return `<div class="perf-bar" title="${esc(r.def.hint || '')}">
+      <span class="nm">${esc(r.def.label)}</span>
+      <span class="track"><i class="fill ${r.s.avg >= 0 ? 'pos' : 'neg'}" style="left:${leftPct}%;width:${Math.max(1.5, width)}%"></i></span>
+      <span class="vv ${pctCls(r.s.avg)}">${pctTxt(r.s.avg)}</span>
+      <span class="ww">승률 <b>${r.s.win.toFixed(1)}%</b></span>
+    </div>`;
+  }).join('');
+}
+
+function renderPerfSummary() {
+  const m = perfM();
+  const head = document.getElementById('perf-summary-head');
+  const body = document.getElementById('perf-summary-body');
+  const rows = perfDefs().map(d => ({ def: d, s: m.summary[d.id] })).filter(r => r.s && r.s.n);
+  if (!rows.length) {
+    head.innerHTML = '';
+    body.innerHTML = '<tr><td class="perf-empty">기준일이 2일 이상 쌓이면 조건별 성과가 계산됩니다.</td></tr>';
+    return;
+  }
+  const wins = PERF_WINDOWS.filter(w => rows.some(r => r.s.w && r.s.w[String(w)]));
+  const cols = [
+    { key: 'n', label: '기록' },
+    { key: 'win', label: '승률' },
+    { key: 'avg', label: '평균' },
+    { key: 'med', label: '중앙값' },
+    { key: 'best', label: '최고' },
+    { key: 'worst', label: '최저' },
+    ...wins.map(w => ({ key: 'w' + w, label: '+' + w + '일', win: 'w' + w }))
+  ];
+  const sort = PERF.sort;
+  head.innerHTML = '<th class="' + (sort.key === 'name' ? 'sorted' : '') + '" data-sort="name">조건</th>' +
+    cols.map(c => `<th class="${sort.key === c.key ? 'sorted' : ''}" data-sort="${c.key}">${c.label}${sort.key === c.key ? (sort.dir < 0 ? ' ▼' : ' ▲') : ''}</th>`).join('');
+
+  const val = (r, key) => {
+    if (key === 'n') return r.s.n;
+    if (key.startsWith('w')) { const w = r.s.w && r.s.w[key.slice(1)]; return w ? w.avg : null; }
+    return r.s[key];
+  };
+  const sorted = [...rows].sort((a, b) => {
+    if (sort.key === 'name') return a.def.label.localeCompare(b.def.label, 'ko') * sort.dir;
+    const va = val(a, sort.key), vb = val(b, sort.key);
+    if (va === null || va === undefined) return 1;
+    if (vb === null || vb === undefined) return -1;
+    return (va - vb) * sort.dir;
+  });
+
+  body.innerHTML = sorted.map(r => {
+    const cells = cols.map(c => {
+      if (c.key === 'n') return `<td>${nf.format(r.s.n)}</td>`;
+      if (c.win) {
+        const w = r.s.w && r.s.w[c.win.slice(1)];
+        if (!w) return '<td class="perf-dim">–</td>';
+        return `<td class="${pctCls(w.avg)}">${pctTxt(w.avg)}<div class="perf-dim" style="font-size:10.5px">${w.win.toFixed(0)}%</div></td>`;
+      }
+      const v = r.s[c.key];
+      if (c.key === 'win') return `<td class="${winCls(v)}">${v === undefined ? '–' : v.toFixed(1) + '%'}</td>`;
+      return `<td class="${c.key === 'best' ? 'perf-pos' : (c.key === 'worst' ? 'perf-neg' : pctCls(v))}">${pctTxt(v)}</td>`;
+    }).join('');
+    return `<tr><td class="sig"><b>${esc(r.def.label)}</b><span>${esc(r.def.hint || '')}</span></td>${cells}</tr>`;
+  }).join('');
+
+  head.querySelectorAll('th[data-sort]').forEach(th => {
+    th.addEventListener('click', () => {
+      const k = th.dataset.sort;
+      if (PERF.sort.key === k) PERF.sort.dir *= -1;
+      else PERF.sort = { key: k, dir: (k === 'name' || k === 'n') ? 1 : -1 };
+      renderPerfSummary();
+    });
+  });
+}
+
+function renderPerfTrend() {
+  const m = perfM();
+  const box = document.getElementById('perf-trend');
+  const legend = document.getElementById('perf-legend');
+  const ids = perfDefs().map(d => d.id).filter(id => {
+    const s = m.summary[id];
+    return s && s.per_date && s.per_date.length > 1;
+  });
+  if (!ids.length) {
+    box.innerHTML = '<p class="perf-empty">기준일이 3일 이상 쌓이면 시기별 비교 그래프가 그려집니다.</p>';
+    legend.innerHTML = '';
+    return;
+  }
+  const on = PERF.trendOn.size ? ids.filter(id => PERF.trendOn.has(id)) : ids.slice(0, 4);
+  const dates = m.dates;
+  const W = 760, H = 250, padL = 48, padR = 14, padT = 14, padB = 28;
+  const series = on.map(id => ({ id, pts: m.summary[id].per_date }));
+  const vals = series.flatMap(s => s.pts.map(p => p.avg));
+  let lo = Math.min(0, ...vals), hi = Math.max(0, ...vals);
+  if (hi - lo < 1) { hi += 1; lo -= 1; }
+  const pad = (hi - lo) * 0.12;
+  lo -= pad; hi += pad;
+  const x = i => padL + (W - padL - padR) * (dates.length > 1 ? i / (dates.length - 1) : 0.5);
+  const y = v => padT + (H - padT - padB) * (1 - (v - lo) / (hi - lo));
+
+  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="시기별 평균 수익률">`;
+  for (const v of [lo, (lo + hi) / 2, hi]) {
+    svg += `<line x1="${padL}" y1="${y(v).toFixed(1)}" x2="${W - padR}" y2="${y(v).toFixed(1)}" stroke="var(--chart-grid)" stroke-width="1"/>` +
+      `<text x="${padL - 6}" y="${(y(v) + 3.5).toFixed(1)}" fill="var(--chart-label)" font-size="10" text-anchor="end">${pctTxt(v)}</text>`;
+  }
+  svg += `<line x1="${padL}" y1="${y(0).toFixed(1)}" x2="${W - padR}" y2="${y(0).toFixed(1)}" stroke="var(--line-strong)" stroke-width="1.2"/>`;
+  const step = Math.max(1, Math.ceil(dates.length / 6));
+  dates.forEach((d, i) => {
+    if (i % step && i !== dates.length - 1) return;
+    svg += `<text x="${x(i).toFixed(1)}" y="${H - 9}" fill="var(--chart-label)" font-size="10" text-anchor="middle">${d.slice(5)}</text>`;
+  });
+  series.forEach(s => {
+    const color = PERF_COLORS[ids.indexOf(s.id) % PERF_COLORS.length];
+    const pts = s.pts.filter(p => dates.includes(p.d));
+    const dstr = pts.map(p => `${x(dates.indexOf(p.d)).toFixed(1)},${y(p.avg).toFixed(1)}`).join(' ');
+    svg += `<polyline fill="none" stroke="${color}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" points="${dstr}"/>`;
+    pts.forEach(p => {
+      svg += `<circle cx="${x(dates.indexOf(p.d)).toFixed(1)}" cy="${y(p.avg).toFixed(1)}" r="3" fill="${color}"><title>${esc(p.d)} · ${esc(perfDef(s.id).label)} · 평균 ${pctTxt(p.avg)} (${p.n}종목)</title></circle>`;
+    });
+  });
+  svg += '</svg>';
+  box.innerHTML = svg;
+
+  legend.innerHTML = ids.map(id => {
+    const color = PERF_COLORS[ids.indexOf(id) % PERF_COLORS.length];
+    const on2 = on.includes(id);
+    return `<button type="button" class="perf-chip ${on2 ? 'on' : ''}" data-trend="${id}" style="${on2 ? `color:${color}` : ''}">` +
+      `<i class="sw"></i>${esc(perfDef(id).label)}</button>`;
+  }).join('') + (PERF.trendOn.size ? '<button type="button" class="perf-chip" data-trend="__reset">전체 보기</button>' : '');
+  legend.querySelectorAll('[data-trend]').forEach(b => b.addEventListener('click', () => {
+    const id = b.dataset.trend;
+    if (id === '__reset') { PERF.trendOn = new Set(); }
+    else if (PERF.trendOn.has(id)) PERF.trendOn.delete(id);
+    else PERF.trendOn.add(id);
+    renderPerfTrend();
+  }));
+}
+
+function perfSnapRows(m, date, sig) {
+  const di = m.dates.indexOf(date);
+  if (di < 0) return [];
+  const idxs = (m.sets[date] || {})[sig] || [];
+  const px = m.dates.map(d => m.prices[d] || []);
+  const last = m.dates.length - 1;
+  const out = [];
+  for (const i of idxs) {
+    const e = px[di][i];
+    if (!e) continue;
+    const r = {};
+    for (const w of PERF_WINDOWS) {
+      const k = di + w;
+      if (k <= last && px[k][i]) r[w] = (px[k][i] / e - 1) * 100;
+    }
+    let cur = null, best = null, worst = null;
+    for (let k = di + 1; k <= last; k++) {
+      const p2 = px[k][i];
+      if (!p2) continue;
+      cur = (p2 / e - 1) * 100;
+      if (best === null || cur > best) best = cur;
+      if (worst === null || cur < worst) worst = cur;
+    }
+    out.push({ i, c: m.codes[i], n: m.names[i] || m.codes[i], e, cur, best, worst, r });
+  }
+  return out;
+}
+
+function renderPerfSnapshot() {
+  const m = perfM();
+  const dateSel = document.getElementById('perf-date');
+  const sigSel = document.getElementById('perf-signal');
+  const dates = [...m.dates].reverse();
+  dateSel.innerHTML = dates.map(d =>
+    `<option value="${d}">${d}${d === m.dates[m.dates.length - 1] ? ' (최신)' : ''}</option>`).join('');
+  dateSel.value = PERF.date;
+  sigSel.innerHTML = perfDefs().map(d => `<option value="${d.id}">${esc(d.label)}</option>`).join('');
+  sigSel.value = PERF.signal;
+
+  const rows = perfSnapRows(m, PERF.date, PERF.signal);
+  const def = perfDef(PERF.signal);
+  const head = document.getElementById('perf-snap-head');
+  const body = document.getElementById('perf-snap-body');
+  const sum = document.getElementById('perf-snap-sum');
+  const wins = PERF_WINDOWS.filter(w => rows.some(r => r.r[w] !== undefined));
+  head.innerHTML = '<th>종목</th><th>그날 종가</th><th>현재가</th><th>수익률</th><th>최고</th><th>최저</th>' +
+    wins.map(w => `<th>+${w}일</th>`).join('');
+  if (!rows.length) {
+    sum.innerHTML = `<span class="perf-dim">${PERF.date} · ${esc(def.label)} — 그날 이 조건에 걸린 종목이 없습니다.</span>`;
+    body.innerHTML = '<tr><td colspan="' + (6 + wins.length) + '" class="perf-empty">조건을 바꾸거나 다른 날짜를 골라 보세요.</td></tr>';
+    return;
+  }
+  const st = perfStat(rows.map(r => r.cur));
+  sum.innerHTML =
+    `<span><b>${nf.format(rows.length)}</b>종목</span>` +
+    (st ? `<span>평균 <b class="${pctCls(st.avg)}">${pctTxt(st.avg)}</b></span>` +
+      `<span>중앙값 <b class="${pctCls(st.med)}">${pctTxt(st.med)}</b></span>` +
+      `<span>승률 <b class="${winCls(st.win)}">${st.win.toFixed(1)}%</b></span>` +
+      `<span>최고 <b class="perf-pos">${pctTxt(st.best)}</b></span>` +
+      `<span>최저 <b class="perf-neg">${pctTxt(st.worst)}</b></span>` : '') +
+    (st ? '' : '<span class="perf-dim">최신 기록일이라 아직 수익률을 잴 수 없습니다.</span>');
+
+  const sort = document.getElementById('perf-sort').value;
+  const list = [...rows].sort((a, b) => {
+    if (sort === 'name') return a.n.localeCompare(b.n, 'ko');
+    if (sort === 'loss') return (a.cur === null ? 1e9 : a.cur) - (b.cur === null ? 1e9 : b.cur);
+    if (sort === 'price') return (b.e || 0) - (a.e || 0);
+    return (b.cur === null ? -1e9 : b.cur) - (a.cur === null ? -1e9 : a.cur);
+  });
+  const LIMIT = 120;
+  body.innerHTML = list.slice(0, LIMIT).map(r => `<tr>
+    <td class="name">${esc(r.n)}<span class="code">${esc(r.c)}</span></td>
+    <td>${perfPrice(r.e, m.m || PERF.market)}</td>
+    <td>${perfPrice(r.cur === null ? null : r.e * (1 + r.cur / 100), PERF.market)}</td>
+    <td class="${pctCls(r.cur)}">${pctTxt(r.cur)}</td>
+    <td class="${pctCls(r.best)}">${pctTxt(r.best)}</td>
+    <td class="${pctCls(r.worst)}">${pctTxt(r.worst)}</td>
+    ${wins.map(w => `<td class="${pctCls(r.r[w])}">${pctTxt(r.r[w])}</td>`).join('')}
+  </tr>`).join('') +
+    (list.length > LIMIT ? `<tr><td colspan="${6 + wins.length}" class="perf-dim">${nf.format(list.length - LIMIT)}종목 더 있습니다 — 정렬을 바꿔 보세요.</td></tr>` : '');
+}
+
+/* ---------- 📸 지금 시점 기록 (localStorage) ---------- */
+function loadPerfSnaps() {
+  try {
+    const a = JSON.parse(localStorage.getItem(PERF_SNAP_KEY) || '[]');
+    return Array.isArray(a) ? a.filter(x => x && Array.isArray(x.items)) : [];
+  } catch (e) { return []; }
+}
+
+function savePerfSnaps(a) {
+  try { localStorage.setItem(PERF_SNAP_KEY, JSON.stringify(a.slice(0, 40))); } catch (e) { /* 저장 불가 */ }
+}
+
+function perfScreenLabel() {
+  const base = { all: '전체 종목', bottom: '매물대 하단 + 과매도', mine: '내 기준 전체 통과', value: '저평가 흑자주' }[state.preset];
+  const n = activeFilterCount();
+  if (base) return base;
+  return n ? `직접 고른 조건 ${n}개` : '화면 목록';
+}
+
+function perfSnapNow() {
+  const m = perfM();
+  const hint = document.getElementById('perf-snap-hint');
+  if (!m) return;
+  const lastDate = m.dates[m.dates.length - 1];
+  let label, items, asOf, note;
+  if (state.tab === PERF.market && state.rows && state.rows.length && state.cache[PERF.market]) {
+    label = perfScreenLabel();
+    asOf = (state.meta && state.meta.as_of) || lastDate;
+    items = state.rows.slice(0, 300).map(s => [s.c, s.n, s.p]).filter(x => x[2]);
+    note = `${PERF.market === 'us' ? '미국' : '국내'} 탭 화면에 보이던 ${nf.format(items.length)}종목을 기록했습니다`;
+  } else {
+    const def = perfDef(PERF.signal);
+    const idxs = (m.sets[lastDate] || {})[PERF.signal] || [];
+    const px = m.prices[lastDate] || [];
+    label = `성과 검증 · ${def.label}`;
+    asOf = lastDate;
+    items = idxs.map(i => [m.codes[i], m.names[i] || m.codes[i], px[i]]).filter(x => x[2]);
+    note = `‘${def.label}’ ${nf.format(items.length)}종목을 ${lastDate} 종가로 기록했습니다`;
+  }
+  if (!items.length) {
+    hint.textContent = '기록할 종목이 없습니다. 먼저 화면에서 조건을 골라 목록을 띄워 주세요.';
+    return;
+  }
+  const snaps = loadPerfSnaps();
+  snaps.unshift({
+    id: 'snap-' + Date.now(),
+    at: new Date().toISOString(),
+    market: PERF.market,
+    label,
+    as_of: asOf,
+    items
+  });
+  savePerfSnaps(snaps);
+  hint.textContent = note + ' — 이 브라우저에만 저장됩니다.';
+  renderPerfManual();
+}
+
+function renderPerfManual() {
+  const m = perfM();
+  const box = document.getElementById('perf-manual-list');
+  const hint = document.getElementById('perf-snap-hint');
+  const snaps = loadPerfSnaps();
+  if (!snaps.length) {
+    box.innerHTML = '<p class="perf-empty">저장한 기록이 없습니다. 사이트를 보다가 기억해 두고 싶은 목록이 있으면 <b>📸 지금 시점 기록</b>을 눌러 주세요.</p>';
+    if (hint && !hint.textContent) hint.textContent = '';
+    return;
+  }
+  const krName = { kr: '국내', us: '미국' };
+  const posCache = {};
+  const posOf = mk => {
+    if (!posCache[mk]) {
+      const d = PERF.data && PERF.data[mk];
+      const map = {};
+      if (d) d.codes.forEach((c, i) => { map[c] = i; });
+      posCache[mk] = { map, last: d && d.dates.length ? d.dates[d.dates.length - 1] : null,
+                       px: d && d.dates.length ? (d.prices[d.dates[d.dates.length - 1]] || []) : [] };
+    }
+    return posCache[mk];
+  };
+  box.innerHTML = snaps.map((s, idx) => {
+    const { map: pos, last: lastDate, px } = posOf(s.market);
+    const rows = s.items.map(it => {
+      const i = pos[it[0]];
+      const cur = (i !== undefined && px[i]) ? px[i] : null;
+      return { c: it[0], n: it[1], p: it[2], cur, ret: (cur && it[2]) ? (cur / it[2] - 1) * 100 : null };
+    });
+    const st = perfStat(rows.map(r => r.ret));
+    const sameDay = lastDate && s.as_of === lastDate;
+    return `<div class="perf-snap-item">
+      <div class="top">
+        <div>
+          <div class="lbl">${esc(s.label)}</div>
+          <div class="meta">${krName[s.market] || s.market} · ${s.items.length}종목 · 기록 기준일 ${esc(s.as_of)} · 저장 ${kstStamp(s.at)}</div>
+        </div>
+        <div class="nums">
+          ${st ? `평균 <b class="${pctCls(st.avg)}">${pctTxt(st.avg)}</b> · 승률 <b class="${winCls(st.win)}">${st.win.toFixed(0)}%</b> · 최고 <b class="perf-pos">${pctTxt(st.best)}</b>` : '<span class="perf-dim">비교할 뒤 기록이 아직 없습니다</span>'}
+        </div>
+        <button type="button" class="perf-btn sm" data-del="${esc(s.id)}">삭제</button>
+      </div>
+      ${st ? `<div class="meta" style="margin-top:3px">${lastDate} 종가 대비${sameDay ? ' (기록한 날과 같은 날이라 아직 0%)' : ''}</div>` : ''}
+      <details style="margin-top:6px"><summary class="perf-dim" style="font-size:12px;cursor:pointer">${s.items.length}종목 보기</summary>
+        <div class="perf-table-wrap"><table class="perf-table perf-snap" style="min-width:420px">
+          <thead><tr><th>종목</th><th>기록가</th><th>지금</th><th>수익률</th></tr></thead>
+          <tbody>${[...rows].sort((a, b) => (b.ret === null ? -1e9 : b.ret) - (a.ret === null ? -1e9 : a.ret)).slice(0, 60).map(r =>
+            `<tr><td class="name">${esc(r.n)}<span class="code">${esc(r.c)}</span></td>` +
+            `<td>${perfPrice(r.p, s.market)}</td><td>${perfPrice(r.cur, s.market)}</td>` +
+            `<td class="${pctCls(r.ret)}">${pctTxt(r.ret)}</td></tr>`).join('')}</tbody>
+        </table></div>
+      </details>
+    </div>`;
+  }).join('') + (snaps.length > 1 ? '<div style="margin-top:4px"><button type="button" class="perf-btn sm" id="perf-snap-clear">저장한 기록 모두 지우기</button></div>' : '');
+
+  box.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => {
+    const id = b.dataset.del;
+    savePerfSnaps(loadPerfSnaps().filter(x => x.id !== id));
+    renderPerfManual();
+  }));
+  const clear = document.getElementById('perf-snap-clear');
+  if (clear) clear.addEventListener('click', () => {
+    if (!confirm('저장한 시점 기록을 모두 지울까요? 되돌릴 수 없습니다.')) return;
+    savePerfSnaps([]);
+    renderPerfManual();
+  });
+}
+
+function bindPerfEvents() {
+  document.querySelectorAll('[data-perf-market]').forEach(b => b.addEventListener('click', () => {
+    if (PERF.market === b.dataset.perfMarket) return;
+    PERF.market = b.dataset.perfMarket;
+    PERF.trendOn = new Set();
+    PERF.date = null;
+    if (PERF.data) renderPerf();
+  }));
+  document.getElementById('perf-date').addEventListener('change', e => {
+    PERF.date = e.target.value;
+    renderPerfSnapshot();
+  });
+  document.getElementById('perf-signal').addEventListener('change', e => {
+    PERF.signal = e.target.value;
+    renderPerfSnapshot();
+  });
+  document.getElementById('perf-sort').addEventListener('change', renderPerfSnapshot);
+  document.getElementById('perf-snap-now').addEventListener('click', perfSnapNow);
+}
+
+bindPerfEvents();

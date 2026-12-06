@@ -699,3 +699,98 @@ a.ri .ri-t{color:var(--ink-2)}
   .links a.primary{background:var(--accent);border-color:var(--accent);color:#0b1220;font-weight:750}
   .brand .logo svg rect{fill:#4a5ce0}
 }
+
+/* ================= 📊 성과 검증 ================= */
+body[data-view="perf"] main > section:not(#perf-view){display:none}
+#perf-view{display:none}
+body[data-view="perf"] #perf-view{display:block}
+.tab-perf{margin-left:2px}
+
+.perf-head{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap;margin:2px 0 14px}
+.perf-title{font-size:20px;font-weight:800;letter-spacing:-.02em}
+.perf-sub{font-size:12.5px;margin-top:3px;max-width:760px}
+
+.perf-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:14px}
+.perf-kpi{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:13px 15px;min-width:0}
+.perf-kpi .k{font-size:11.5px;font-weight:650;color:var(--muted);letter-spacing:.01em}
+.perf-kpi .v{font-size:19px;font-weight:800;margin-top:3px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.perf-kpi .s{font-size:11.5px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.perf-card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:15px 16px;margin-bottom:14px}
+.perf-card-head{margin-bottom:11px}
+.perf-card-head h3{font-size:15.5px;font-weight:800;letter-spacing:-.01em}
+.perf-note{font-size:12px;color:var(--muted);margin-top:4px;line-height:1.5}
+.perf-note code{background:var(--card-3);border-radius:4px;padding:1px 4px;font-size:11.5px}
+
+.perf-bars{display:grid;gap:7px;margin:4px 0 14px}
+.perf-bar{display:grid;grid-template-columns:150px 1fr 58px 74px;align-items:center;gap:9px;font-size:12.5px}
+.perf-bar .nm{font-weight:650;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.perf-bar .track{position:relative;height:16px;background:var(--card-3);border-radius:5px;overflow:hidden}
+.perf-bar .fill{position:absolute;top:2px;bottom:2px;border-radius:4px;background:var(--chart-bar)}
+.perf-bar .fill.pos{background:var(--up)}
+.perf-bar .fill.neg{background:var(--down)}
+.perf-bar .vv{text-align:right;font-weight:750;font-variant-numeric:tabular-nums}
+.perf-bar .ww{text-align:right;color:var(--muted);font-variant-numeric:tabular-nums}
+.perf-bar .ww b{color:var(--ink-2)}
+
+.perf-table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:0 -4px}
+.perf-table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums;min-width:660px}
+.perf-table th,.perf-table td{padding:8px 9px;border-bottom:1px solid var(--line-2);text-align:right;white-space:nowrap}
+.perf-table th{position:sticky;top:0;background:var(--head);font-size:11.5px;font-weight:700;color:var(--muted);cursor:pointer;user-select:none}
+.perf-table th:first-child,.perf-table td:first-child{text-align:left}
+.perf-table th.sorted{color:var(--accent)}
+.perf-table tbody tr:hover{background:var(--row-hover)}
+.perf-table td.name{text-align:left;font-weight:650}
+.perf-table td.name .code{color:var(--muted);font-weight:400;font-size:11px;margin-left:4px}
+.perf-table tr.on td{background:var(--accent-soft)}
+.perf-table .sig{display:flex;flex-direction:column;gap:1px;text-align:left}
+.perf-table .sig b{font-weight:700}
+.perf-table .sig span{font-size:11px;color:var(--muted);white-space:normal}
+.perf-pos{color:var(--up);font-weight:700}
+.perf-neg{color:var(--down);font-weight:700}
+.perf-dim{color:var(--muted)}
+
+.perf-controls{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px}
+.perf-field{display:flex;flex-direction:column;gap:4px}
+.perf-field>span{font-size:11.5px;font-weight:650;color:var(--muted)}
+.perf-field select{appearance:none;border:1px solid var(--line);border-radius:9px;background:var(--card-2);color:var(--ink);padding:8px 30px 8px 11px;font-size:13px;font-weight:600;
+  background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);
+  background-position:calc(100% - 15px) 52%,calc(100% - 10px) 52%;background-size:5px 5px,5px 5px;background-repeat:no-repeat}
+.perf-field select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--focus)}
+
+.perf-snap-sum{display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;color:var(--ink-2);margin-bottom:8px}
+.perf-snap-sum b{font-size:14px;font-variant-numeric:tabular-nums}
+
+.perf-manual-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.perf-btn{border:1px solid var(--line);background:var(--card-2);color:var(--ink);border-radius:10px;padding:9px 14px;font-size:13px;font-weight:700}
+.perf-btn:hover{border-color:var(--line-strong)}
+.perf-btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;box-shadow:0 4px 14px rgba(47,69,208,.22)}
+.perf-btn.primary:hover{background:var(--accent-hover);border-color:var(--accent-hover)}
+.perf-btn.sm{padding:5px 9px;font-size:11.5px;border-radius:8px;font-weight:600}
+.perf-manual-list{display:grid;gap:9px}
+.perf-snap-item{border:1px solid var(--line);border-radius:11px;background:var(--card-2);padding:11px 13px}
+.perf-snap-item .top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.perf-snap-item .lbl{font-weight:750;font-size:13.5px}
+.perf-snap-item .meta{font-size:11.5px;color:var(--muted)}
+.perf-snap-item .nums{display:flex;gap:14px;font-size:12.5px;margin-top:5px;flex-wrap:wrap}
+.perf-snap-item .nums b{font-variant-numeric:tabular-nums}
+
+.perf-trend{position:relative}
+.perf-trend svg{width:100%;height:auto;display:block}
+.perf-legend{display:flex;gap:7px;flex-wrap:wrap;margin-top:8px}
+.perf-chip{border:1px solid var(--line);background:var(--card-2);border-radius:999px;padding:4px 10px;font-size:11.5px;font-weight:650;color:var(--muted);display:inline-flex;align-items:center;gap:5px}
+.perf-chip .sw{width:9px;height:9px;border-radius:2px;background:currentColor}
+.perf-chip.on{color:var(--ink);border-color:var(--line-strong);background:var(--card)}
+.perf-empty{font-size:13px;color:var(--muted);padding:14px 4px}
+.perf-foot{font-size:11.5px;margin:6px 2px 10px;line-height:1.6}
+
+@media (max-width:900px){
+  .perf-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .perf-bar{grid-template-columns:104px 1fr 52px 58px;font-size:11.5px;gap:7px}
+  .perf-card{padding:12px 12px}
+  .perf-title{font-size:18px}
+  .perf-table{font-size:12px;min-width:600px}
+  .perf-head{gap:8px}
+  .perf-market{width:100%}
+  .perf-market .seg-btn{flex:1}
+}

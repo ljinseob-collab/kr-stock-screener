@@ -1123,6 +1123,16 @@ def main() -> int:
         except Exception as exc:  # noqa: BLE001
             log(f"  CI: 스테이징 생략 ({exc})")
 
+    # 성과 검증: 미국 기준일 스냅샷도 하루치 기록 + performance.json 집계 갱신
+    try:
+        import performance  # scripts/performance.py
+        performance.record("us", stocks, as_of_dash, meta["generated_at"], out_dir, extras=extras)
+        performance.stage_in_ci([os.path.join(out_dir, "performance.json"),
+                                 performance.history_path(out_dir, "us", as_of_dash)],
+                                BASE_DIR, log=log)
+    except Exception as exc:  # noqa: BLE001 - 기록 실패가 데이터 배포를 막지 않는다
+        log(f"  ! 성과 기록 실패: {exc}")
+
     elapsed = time.time() - t0
     log(f"[5/5] 완료 · 총 {elapsed/60:.1f}분" if elapsed > 90 else f"[5/5] 완료 · 총 {elapsed:.0f}초")
     if failed:

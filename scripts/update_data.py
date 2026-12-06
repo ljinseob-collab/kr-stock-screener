@@ -1628,6 +1628,20 @@ def main() -> int:
                 log(f"CI: {rel_cache} 스테이징 완료")
             except Exception as exc:  # noqa: BLE001
                 log(f"CI: {rel_cache} 스테이징 생략 ({exc})")
+
+    # 성과 검증: 이번 기준일의 종목별 핵심 수치·조건 통과 여부를 하루치로 남기고
+    # (docs/data/history/kr/…) performance.json 집계를 다시 계산한다.
+    try:
+        import performance  # scripts/performance.py
+        docs_dir = os.path.dirname(os.path.abspath(out_path))
+        performance.record("kr", stocks, payload["meta"]["as_of"],
+                           payload["meta"]["generated_at"], docs_dir, extras=extras)
+        performance.stage_in_ci([os.path.join(docs_dir, "performance.json"),
+                                 performance.history_path(docs_dir, "kr", payload["meta"]["as_of"])],
+                                BASE_DIR, log=log)
+    except Exception as exc:  # noqa: BLE001 - 기록 실패가 데이터 배포를 막지 않는다
+        log(f"  ! 성과 기록 실패: {exc}")
+
     log(f"실패 로그: {failed_path} ({len(failed)}건)")
     log(f"총 소요 {elapsed/60:.1f}분")
 

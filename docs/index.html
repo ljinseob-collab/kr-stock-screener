@@ -6,7 +6,7 @@
 <meta name="color-scheme" content="light dark">
 <title>국내·미국 주식 매물대 스크리너 · 1~5년 매물대·재무·배당·RSI</title>
 <meta name="description" content="코스피·코스닥 보통주 2,500여 종목과 미국 S&P 500·NASDAQ 100·S&P 400 약 920종목의 1~5년 매물대(POC·누적 백분위), 평균단가(VWAP), RSI(14), 3년 영업이익·순이익, 배당수익률, 주요 수익원, 최근 뉴스·공시, 시가총액을 한 화면에서 거르는 스크리너.">
-<link rel="stylesheet" href="style.css?v=20261130a">
+<link rel="stylesheet" href="style.css?v=20261206a">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232f45d0'/%3E%3Cpath d='M7 21l5-7 4 4 4-6 5 5' stroke='%23fff' stroke-width='2.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 </head>
 <body data-tab="kr">
@@ -24,6 +24,7 @@
     <nav class="tabs" role="tablist" aria-label="시장 선택">
       <button type="button" class="tab active" role="tab" aria-selected="true" data-tab="kr">🇰🇷 국내</button>
       <button type="button" class="tab" role="tab" aria-selected="false" data-tab="us">🇺🇸 미국</button>
+      <button type="button" class="tab tab-perf" role="tab" aria-selected="false" data-perf="1" title="조건·시점별 수익률과 승률 검증">📊 성과 검증</button>
     </nav>
     <a class="coin-link" href="https://ljinseob-collab.github.io/alpha-coin-screener/" title="바이낸스 알파코인 스크리너 (유통비율·가격·신규성·호재 점수)">🪙 알파코인</a>
     <div class="status" id="status">데이터 불러오는 중…</div>
@@ -195,6 +196,85 @@
     <button class="more" id="more" hidden>더 보기</button>
   </section>
 
+  <section class="perf" id="perf-view" hidden aria-label="성과 검증">
+    <div class="perf-head">
+      <div>
+        <h2 class="perf-title">📊 성과 검증</h2>
+        <p class="perf-sub muted" id="perf-sub">조건과 시점별로 어떤 화면이 더 잘 맞았는지 매일 기록한 종가로 계산합니다.</p>
+      </div>
+      <div class="seg perf-market" role="group" aria-label="성과 검증 시장">
+        <button type="button" class="seg-btn active" data-perf-market="kr">🇰🇷 국내</button>
+        <button type="button" class="seg-btn" data-perf-market="us">🇺🇸 미국</button>
+      </div>
+    </div>
+
+    <div class="perf-kpis" id="perf-kpis"></div>
+
+    <section class="perf-card">
+      <div class="perf-card-head">
+        <h3>조건별 성과 비교</h3>
+        <p class="perf-note">조건을 통과한 종목을 그날 종가로 샀다고 보고, 이후 기록된 종가까지의 수익률을 모았습니다. 머리글을 누르면 정렬됩니다.</p>
+      </div>
+      <div class="perf-bars" id="perf-bars"></div>
+      <div class="perf-table-wrap">
+        <table class="perf-table" id="perf-summary">
+          <thead><tr id="perf-summary-head"></tr></thead>
+          <tbody id="perf-summary-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="perf-card">
+      <div class="perf-card-head">
+        <h3>시기별 성과</h3>
+        <p class="perf-note">같은 조건이라도 어느 날 사느냐에 따라 결과가 달라집니다. 조건을 눌러 그래프에서 켜고 끌 수 있습니다.</p>
+      </div>
+      <div class="perf-trend" id="perf-trend"></div>
+      <div class="perf-legend" id="perf-legend"></div>
+    </section>
+
+    <section class="perf-card">
+      <div class="perf-card-head">
+        <h3>일자별 스냅샷 조회</h3>
+        <p class="perf-note">그날 그 조건에 걸렸던 종목과 당시 가격 → 지금 가격(수익률)입니다.</p>
+      </div>
+      <div class="perf-controls">
+        <label class="perf-field"><span>기준일</span><select id="perf-date"></select></label>
+        <label class="perf-field"><span>조건</span><select id="perf-signal"></select></label>
+        <label class="perf-field"><span>정렬</span><select id="perf-sort">
+          <option value="ret">수익률 높은 순</option>
+          <option value="loss">수익률 낮은 순</option>
+          <option value="mc">시가총액 높은 순</option>
+          <option value="name">이름 순</option>
+        </select></label>
+      </div>
+      <div class="perf-snap-sum" id="perf-snap-sum"></div>
+      <div class="perf-table-wrap">
+        <table class="perf-table perf-snap" id="perf-snap-table">
+          <thead><tr id="perf-snap-head"></tr></thead>
+          <tbody id="perf-snap-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="perf-card" id="perf-manual">
+      <div class="perf-card-head">
+        <h3>📸 지금 시점 기록</h3>
+        <p class="perf-note">지금 화면에 보이는 종목과 가격을 이 브라우저에 저장해 두고, 나중에 그때 대비 얼마나 움직였는지 비교합니다. 저장한 시점의 화면(필터)이 그대로 남습니다.</p>
+      </div>
+      <div class="perf-manual-actions">
+        <button type="button" class="perf-btn primary" id="perf-snap-now">📸 지금 시점 기록</button>
+        <span class="perf-note" id="perf-snap-hint"></span>
+      </div>
+      <div class="perf-manual-list" id="perf-manual-list"></div>
+    </section>
+
+    <p class="perf-foot muted">
+      기록은 매일 데이터 갱신 때 <code>docs/data/history/</code> 에 하루치씩 쌓이고,
+      이 화면은 최근 기록을 모은 <code>docs/data/performance.json</code> 을 읽습니다. 투자 판단의 참고용이며 투자 권유가 아닙니다.
+    </p>
+  </section>
+
   <section class="guide" data-guide="kr">
     <details>
       <summary>지표 계산 방식과 데이터 출처</summary>
@@ -313,6 +393,6 @@
   </aside>
 </div>
 
-<script src="app.js?v=20261127i"></script>
+<script src="app.js?v=20261206a"></script>
 </body>
 </html>
