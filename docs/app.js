@@ -1237,9 +1237,12 @@ function renderPerfKpis() {
     box.innerHTML = '<div class="perf-empty">아직 계산할 기록이 모자랍니다(기준일이 2일 이상 필요).</div>';
     return;
   }
-  const byWin = [...rows].sort((a, b) => b.s.win - a.s.win || b.s.avg - a.s.avg)[0];
-  const byAvg = [...rows].sort((a, b) => b.s.avg - a.s.avg)[0];
-  const byWorst = [...rows].sort((a, b) => b.s.worst - a.s.worst)[0];
+  // 표본이 너무 작은 조건이 1위로 올라오지 않게 20건 이상을 우선 본다
+  const solid = rows.filter(r => r.s.n >= 20);
+  const pool = solid.length ? solid : rows;
+  const byWin = [...pool].sort((a, b) => b.s.win - a.s.win || b.s.avg - a.s.avg)[0];
+  const byAvg = [...pool].sort((a, b) => b.s.avg - a.s.avg)[0];
+  const byWorst = [...pool].sort((a, b) => b.s.worst - a.s.worst)[0];
   const nAll = rows.reduce((a, r) => a + r.s.n, 0);
   const kpi = (k, v, s, cls) => `<div class="perf-kpi"><div class="k">${k}</div>` +
     `<div class="v ${cls || ''}">${v}</div><div class="s">${s}</div></div>`;
@@ -1257,12 +1260,16 @@ function renderPerfBars() {
   if (!rows.length) { box.innerHTML = ''; return; }
   const maxAbs = Math.max(1, ...rows.map(r => Math.abs(r.s.avg)));
   rows.sort((a, b) => b.s.avg - a.s.avg);
+  const vals = rows.map(r => r.s.avg);
+  const lo = Math.min(0, ...vals), hi = Math.max(0, ...vals);
+  const span = (hi - lo) || 1;                       // 0% 위치를 기준선으로 두고 좌우로 뻗는다
+  const pos = v => (v - lo) / span * 100;
   box.innerHTML = rows.map(r => {
-    const width = Math.abs(r.s.avg) / maxAbs * 50;
-    const leftPct = r.s.avg >= 0 ? 50 : 50 - width;
+    const a = pos(Math.min(r.s.avg, 0));
+    const b = pos(Math.max(r.s.avg, 0));
     return `<div class="perf-bar" title="${esc(r.def.hint || '')}">
       <span class="nm">${esc(r.def.label)}</span>
-      <span class="track"><i class="fill ${r.s.avg >= 0 ? 'pos' : 'neg'}" style="left:${leftPct}%;width:${Math.max(1.5, width)}%"></i></span>
+      <span class="track"><i class="fill ${r.s.avg >= 0 ? 'pos' : 'neg'}" style="left:${a.toFixed(2)}%;width:${Math.max(0.8, b - a).toFixed(2)}%"></i></span>
       <span class="vv ${pctCls(r.s.avg)}">${pctTxt(r.s.avg)}</span>
       <span class="ww">승률 <b>${r.s.win.toFixed(1)}%</b></span>
     </div>`;
@@ -1467,7 +1474,7 @@ function renderPerfSnapshot() {
   body.innerHTML = list.slice(0, LIMIT).map(r => `<tr>
     <td class="name">${esc(r.n)}<span class="code">${esc(r.c)}</span></td>
     <td>${perfPrice(r.e, m.m || PERF.market)}</td>
-    <td>${perfPrice(r.cur === null ? null : r.e * (1 + r.cur / 100), PERF.market)}</td>
+    <td>${perfPrice(r.cur === null ? r.e : r.e * (1 + r.cur / 100), PERF.market)}</td>
     <td class="${pctCls(r.cur)}">${pctTxt(r.cur)}</td>
     <td class="${pctCls(r.best)}">${pctTxt(r.best)}</td>
     <td class="${pctCls(r.worst)}">${pctTxt(r.worst)}</td>
@@ -1502,10 +1509,12 @@ function perfSnapNow() {
   const lastDate = m.dates[m.dates.length - 1];
   let label, items, asOf, note;
   if (state.tab === PERF.market && state.rows && state.rows.length && state.cache[PERF.market]) {
+    const MAXITEMS = 500;
     label = perfScreenLabel();
     asOf = (state.meta && state.meta.as_of) || lastDate;
-    items = state.rows.slice(0, 300).map(s => [s.c, s.n, s.p]).filter(x => x[2]);
-    note = `${PERF.market === 'us' ? '미국' : '국내'} 탭 화면에 보이던 ${nf.format(items.length)}종목을 기록했습니다`;
+    items = state.rows.slice(0, MAXITEMS).map(s => [s.c, s.n, s.p]).filter(x => x[2]);
+    note = `${PERF.market === 'us' ? '미국' : '국내'} 탭 화면에 보이던 ${nf.format(items.length)}종목을 기록했습니다` +
+      (state.rows.length > MAXITEMS ? ` (화면 목록 ${nf.format(state.rows.length)}개 중 앞에서 ${MAXITEMS}개)` : '');
   } else {
     const def = perfDef(PERF.signal);
     const idxs = (m.sets[lastDate] || {})[PERF.signal] || [];
