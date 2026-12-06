@@ -1128,7 +1128,8 @@ def main() -> int:
         import performance  # scripts/performance.py
         performance.record("us", stocks, as_of_dash, meta["generated_at"], out_dir, extras=extras)
         performance.stage_in_ci([os.path.join(out_dir, "performance.json"),
-                                 performance.history_path(out_dir, "us", as_of_dash)],
+                                 performance.history_path(out_dir, "us", as_of_dash),
+                                 performance.names_path(out_dir, "us")],
                                 BASE_DIR, log=log)
     except Exception as exc:  # noqa: BLE001 - 기록 실패가 데이터 배포를 막지 않는다
         log(f"  ! 성과 기록 실패: {exc}")

@@ -1637,7 +1637,8 @@ def main() -> int:
         performance.record("kr", stocks, payload["meta"]["as_of"],
                            payload["meta"]["generated_at"], docs_dir, extras=extras)
         performance.stage_in_ci([os.path.join(docs_dir, "performance.json"),
-                                 performance.history_path(docs_dir, "kr", payload["meta"]["as_of"])],
+                                 performance.history_path(docs_dir, "kr", payload["meta"]["as_of"]),
+                                 performance.names_path(docs_dir, "kr")],
                                 BASE_DIR, log=log)
     except Exception as exc:  # noqa: BLE001 - 기록 실패가 데이터 배포를 막지 않는다
         log(f"  ! 성과 기록 실패: {exc}")
