@@ -1110,7 +1110,7 @@ loadTab('kr').then(() => {
    · 조건 계산은 서버(scripts/performance.py)가 하고 이 화면은 표시만 한다
    · 📸 지금 시점 기록: 보고 있는 목록·가격을 이 브라우저(localStorage)에 저장
    ===================================================================== */
-const PERF_V = '20261206a';
+const PERF_V = '20261206c';
 const PERF_SNAP_KEY = 'krscreener.perf.snaps.v1';
 const PERF_WINDOWS = [1, 3, 7, 14, 30];
 const PERF_COLORS = ['#2f45d0', '#e11d48', '#0ea5e9', '#16a34a', '#f59e0b',
