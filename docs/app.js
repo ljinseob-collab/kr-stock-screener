@@ -921,7 +921,7 @@ function detailHtml(s) {
     ${finTable}
     <div class="section-title">시가총액 vs 영업이익×10</div>
     ${cmp}
-    <div class="section-title">📊 최근 이력 <span class="hint">성과 기록 · 날짜별 종가·RSI·매물대·거래량·통과 조건</span></div>
+    <div class="section-title"><span class="st-title">📊 최근 이력</span> <span class="hint">성과 기록 · 날짜별 종가·RSI·매물대·거래량·통과 조건</span></div>
     <div class="hist" id="d-hist"><p class="muted rload">이력 불러오는 중…</p></div>
     ${discBlock}
     ${newsBlock}
@@ -1303,7 +1303,7 @@ loadTab('kr').then(() => {
    · 조건 계산은 서버(scripts/performance.py)가 하고 이 화면은 표시만 한다
    · 📸 지금 시점 기록: 보고 있는 목록·가격을 이 브라우저(localStorage)에 저장
    ===================================================================== */
-const PERF_V = '20261207b';
+const PERF_V = '20261207c';
 const PERF_SNAP_KEY = 'krscreener.perf.snaps.v1';
 const PERF_WINDOWS = [1, 3, 7, 14, 30];
 const PERF_COLORS = ['#2f45d0', '#e11d48', '#0ea5e9', '#16a34a', '#f59e0b',

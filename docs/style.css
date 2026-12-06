@@ -450,8 +450,9 @@ body[data-tab="us"] .cell.name .code-line{flex:1 0 100%}
 .dsub.good{color:var(--ok);font-weight:700}
 .dsub.high{color:var(--ink-2)}
 
-.section-title{display:flex;align-items:center;justify-content:space-between;font-size:13px;font-weight:750;color:var(--ink);margin:18px 0 8px}
-.section-title .hint{font-size:11.5px;font-weight:500;color:var(--muted)}
+.section-title{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:13px;font-weight:750;color:var(--ink);margin:18px 0 8px}
+.section-title .st-title{white-space:nowrap}
+.section-title .hint{font-size:11.5px;font-weight:500;color:var(--muted);font-weight:500;line-height:1.4}
 
 .vp{background:var(--card-2);border:1px solid var(--line-2);border-radius:12px;padding:10px 8px 6px}
 .vp svg{display:block;width:100%;height:auto}
