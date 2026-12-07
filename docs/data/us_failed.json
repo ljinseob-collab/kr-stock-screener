@@ -1,20 +1,10 @@
 {
- "generated_at": "2026-12-06T23:47:27+09:00",
- "count": 4,
+ "generated_at": "2026-12-08T06:12:59+09:00",
+ "count": 2,
  "failed": [
   {
    "code": "SITM",
    "name": "SiTime",
-   "reason": "RuntimeError: 거래일 부족(1일)"
-  },
-  {
-   "code": "TECH",
-   "name": "Bio-Techne",
-   "reason": "RuntimeError: 거래일 부족(1일)"
-  },
-  {
-   "code": "AES",
-   "name": "AES Corporation",
    "reason": "RuntimeError: 거래일 부족(1일)"
   },
   {
