@@ -406,6 +406,19 @@ body[data-tab="us"] .cell.name .code-line{flex:1 0 100%}
 .guide-body dd{margin:0;color:var(--ink-2)}
 .disclaimer{margin-top:14px;font-size:12.5px;color:var(--muted);border-top:1px dashed var(--line);padding-top:12px}
 .foot{max-width:1280px;margin:14px auto 0;padding:0 4px;font-size:12px;color:var(--muted);text-align:center}
+.foot-meta{margin:0 0 2px}
+.foot-faq{text-align:left;border:1px solid var(--line);background:var(--card);border-radius:12px;padding:0;margin:10px auto 0;max-width:920px;overflow:hidden}
+.foot-faq summary{cursor:pointer;list-style:none;padding:11px 14px;font-size:12.5px;font-weight:750;color:var(--ink)}
+.foot-faq summary::-webkit-details-marker{display:none}
+.foot-faq summary::after{content:"＋";float:right;color:var(--muted);font-weight:600}
+.foot-faq[open] summary::after{content:"－"}
+.foot-faq-body{padding:0 14px 12px;font-size:12px;line-height:1.65;color:var(--ink-2)}
+.foot-faq-body p{margin:0 0 7px}
+.foot-faq-body p:last-child{margin-bottom:0}
+.foot-faq-body b{color:var(--ink)}
+.foot-faq-body a{color:var(--accent);font-weight:700;text-decoration:none}
+.foot-nav{display:flex;flex-wrap:wrap;justify-content:center;gap:5px 16px;margin-top:12px;font-size:12px}
+.foot-nav a{color:var(--accent);font-weight:700;text-decoration:none}
 
 /* ---------- detail ---------- */
 .detail{position:fixed;inset:0;z-index:60}
