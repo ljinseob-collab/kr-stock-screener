@@ -1,12 +1,7 @@
 {
- "generated_at": "2026-12-08T06:12:59+09:00",
- "count": 2,
+ "generated_at": "2026-12-09T04:58:48+09:00",
+ "count": 1,
  "failed": [
-  {
-   "code": "SITM",
-   "name": "SiTime",
-   "reason": "RuntimeError: 거래일 부족(1일)"
-  },
   {
    "code": "TXCP[35]",
    "name": "Texas Capital Bancshares",
