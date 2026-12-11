@@ -47,6 +47,12 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
+import market_guard
+
+# 미국장 확정 거래일 필터의 상한(YYYYMMDD). main()에서 채운다.
+# 장중에 실행되면 당일 미완성 봉을 잘라내는 데 쓴다.
+MAX_BAR_DATE: str = ""
+
 try:                                    # 같은 폴더의 한국어 라벨 사전
     from us_labels import (COMPANY_DETAIL, COMPANY_SHORT, INDUSTRY_DETAIL,
                            INDUSTRY_SHORT, SECTOR_KO, SECTOR_SHORT)
@@ -368,6 +374,9 @@ def fetch_chart(sym: str) -> Dict[str, Any]:
             continue
         dt = datetime.fromtimestamp(t, tz=timezone.utc).strftime("%Y%m%d")
         rows.append([dt, float(c), float(v or 0)])
+    # 방어: 장중 미완성 봉(확정 거래일 이후)을 잘라낸다.
+    if MAX_BAR_DATE:
+        rows = market_guard.filter_rows(rows, MAX_BAR_DATE)
     if not rows:
         raise RuntimeError("일별 시세 없음")
     rows.sort(key=lambda x: x[0])
@@ -996,6 +1005,10 @@ def main() -> int:
     ap.add_argument("--resume", action="store_true", help="같은 기준일 수집 캐시 이어쓰기")
     ap.add_argument("--out-dir", type=str, default=DATA_DIR)
     ap.add_argument("--quiet", action="store_true")
+    ap.add_argument("--allow-intraday", action="store_true",
+                    help="장중 가드 해제(오늘 장중 봉까지 수집 — 디버깅용)")
+    ap.add_argument("--now", type=str, default="",
+                    help="현재 시각 강제 지정(ISO8601, 테스트용)")
     args = ap.parse_args()
 
     t0 = time.time()
@@ -1007,8 +1020,23 @@ def main() -> int:
 
     load_rev_cache()
 
+    # ----------------------------------------------------------------
+    # 장중 데이터 오염 가드: 뉴욕시간 16:00 마감이 지난 마지막 거래일까지만 쓴다.
+    # (크론 지연으로 미국 장중에 돌아도 당일 미완성 봉을 종가로 기록하지 않는다)
+    # ----------------------------------------------------------------
+    global MAX_BAR_DATE
+    guard_now = market_guard.now(args.now)
+    us_settled = market_guard.us_last_settled(guard_now)
+    MAX_BAR_DATE = "" if args.allow_intraday else us_settled.strftime("%Y%m%d")
+    log(f"[가드] {market_guard.describe(guard_now)}"
+        + ("" if MAX_BAR_DATE else " · 장중 가드 해제(--allow-intraday)"))
+
     log("[0/5] 미국장 최근 거래일 확인")
-    session_last = last_us_session(log)
+    api_last = last_us_session(log)
+    # API 가 장중 미완성 봉을 돌려줄 수 있으므로 확정 거래일로 상한을 건다.
+    session_last = min(api_last, us_settled.isoformat()) if api_last else us_settled.isoformat()
+    if api_last and api_last != session_last:
+        log(f"  API 최근 봉 {api_last} 는 아직 마감 전 → 확정 거래일 {session_last} 기준으로 수집")
     prev_meta = existing_meta()
     prev = prev_meta.get("as_of")
     if session_last:
@@ -1033,7 +1061,7 @@ def main() -> int:
         universe = [u for u, _ in got[: args.limit]]
     log(f"  대상 {len(universe):,}종목")
 
-    today = date.today().strftime("%Y%m%d")
+    today = guard_now.strftime("%Y%m%d")
     os.makedirs(CACHE_DIR, exist_ok=True)
     cache_path = os.path.join(CACHE_DIR, f"us_{today}.jsonl")
     results: Dict[str, Dict[str, Any]] = {}
@@ -1093,6 +1121,12 @@ def main() -> int:
             counts[d_] = counts.get(d_, 0) + 1
     if counts:
         as_of = max(counts.items(), key=lambda kv: (kv[1], kv[0]))[0]
+    # 가드: 확정 거래일을 넘는 기준일이 잡히면 잘라낸다.
+    if MAX_BAR_DATE:
+        capped = market_guard.cap_as_of(as_of, MAX_BAR_DATE)
+        if capped != as_of:
+            log(f"  [가드] 기준일 {as_of} → {capped} (장중 미완성 봉 제외)")
+            as_of = capped
     as_of_dash = f"{as_of[:4]}-{as_of[4:6]}-{as_of[6:8]}"
     for d, ld in zip(stocks, last_dates):
         if ld and ld != as_of:
@@ -1112,6 +1146,13 @@ def main() -> int:
         "rsi_period": RSI_PERIOD,
         "sp500_count": sp500_count,
         "ndx_count": ndx_count,
+        "as_of_cutoff": us_settled.isoformat(),
+        "guard": {
+            "kst_now": guard_now.isoformat(timespec="seconds"),
+            "us_phase": market_guard.us_phase(guard_now),
+            "us_last_settled": us_settled.isoformat(),
+            "intraday_blocked": bool(MAX_BAR_DATE),
+        },
         "source": "Yahoo Finance(일별 수정주가·연간 실적·시총·배당·사업 요약·뉴스), "
                   "Wikipedia(slickcharts) 구성종목, SEC EDGAR(CIK)",
         "universe": "S&P 500 · S&P 400 · NASDAQ 100 (ETF·ETN 등 상품 제외, 약 920종목)",
@@ -1119,6 +1160,7 @@ def main() -> int:
         "currency": "USD",
         "extra": {"shards": EXTRA_SHARDS, "news": NEWS_LIMIT, "rev": 1},
         "notes": [
+            "미국장 기준일(as_of)은 뉴욕시간 16:00 장 마감이 지난 마지막 거래일의 확정 종가까지만 반영합니다(크론 지연으로 장중에 실행되면 당일 미완성 봉 제외).",
             "매물대는 최근 1~5년 일별 수정주가(adjclose)·거래량을 가격 20구간으로 나눠 누적한 분포입니다(화면에서 기간 전환).",
             "누적 백분위는 현재가 이하 가격대에 쌓인 거래량 비율(낮을수록 매물대 하단)입니다.",
             "평균단가는 선택 기간 일별 종가의 거래량 가중평균(VWAP)입니다.",

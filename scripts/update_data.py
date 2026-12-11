@@ -43,6 +43,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
+import market_guard
+
 # ----------------------------------------------------------------------------
 # 설정
 # ----------------------------------------------------------------------------
@@ -399,6 +401,8 @@ def fetch_daily(code: str, start: str, end: str) -> List[List[Any]]:
         if r.status_code != 200:
             raise HttpError(f"HTTP {r.status_code}")
         rows = parse_sise_json(r.text)
+        # 방어: end 를 넘는 행(당일 장중 미완성 봉)이 섞여 오면 잘라낸다.
+        rows = market_guard.filter_rows(rows, end)
         if not rows:
             raise HttpError("일별 시세 없음", retryable=False)
         return rows
@@ -1446,6 +1450,10 @@ def run_us_update(args, log) -> None:
     cmd = [sys.executable, us_script, "--workers", str(getattr(args, "workers", 8))]
     if getattr(args, "force_us", False):
         cmd.append("--force")
+    if getattr(args, "allow_intraday", False):
+        cmd.append("--allow-intraday")
+    if getattr(args, "now", ""):
+        cmd += ["--now", args.now]
     if getattr(args, "quiet", False):
         cmd.append("--quiet")
     try:
@@ -1454,6 +1462,28 @@ def run_us_update(args, log) -> None:
             log(f"  ! 미국 데이터 갱신 실패 (exit {r.returncode}) — 이전 미국 데이터가 유지됩니다")
     except Exception as exc:  # noqa: BLE001
         log(f"  ! 미국 데이터 갱신 예외: {exc}")
+
+
+def probe_last_trading_day(end: str, log) -> str:
+    """end 까지 실제 마지막 거래일을 대표 종목(삼성전자·SK하이닉스)으로 확인한다.
+
+    `end` 가 휴장일(설·추석·임시공휴일)이면 그 전 거래일이 돌아온다. 실패하면
+    `end` 를 그대로 쓴다(안전한 기본값).
+    """
+    try:
+        start_d = datetime.strptime(end, "%Y%m%d").date() - timedelta(days=10)
+    except ValueError:
+        return end
+    start = start_d.strftime("%Y%m%d")
+    for code in ("005930", "000660"):
+        try:
+            rows = fetch_daily(code, start, end)
+        except Exception as exc:  # noqa: BLE001 - 확인 실패는 기본값으로
+            log(f"  ! 최근 거래일 확인 실패({code}): {exc.__class__.__name__}")
+            continue
+        if rows:
+            return max(str(r[0])[:8] for r in rows)
+    return end
 
 
 def main() -> int:
@@ -1476,6 +1506,12 @@ def main() -> int:
                     help="미국 데이터가 이미 최신 거래일이어도 강제로 다시 수집(장마감 후 종가 재수집용)")
     ap.add_argument("--resume", action="store_true",
                     help="같은 기준일의 수집 캐시(.cache/)가 있으면 이어서 수집")
+    ap.add_argument("--force", action="store_true",
+                    help="이미 최신 기준일 데이터가 있어도 강제로 다시 수집")
+    ap.add_argument("--allow-intraday", action="store_true",
+                    help="장중 가드 해제(오늘 장중 봉까지 수집 — 디버깅용)")
+    ap.add_argument("--now", type=str, default="",
+                    help="현재 시각 강제 지정(ISO8601, 테스트용. 예: 2026-12-11T09:55:00+09:00)")
     args = ap.parse_args()
 
     t_start = time.time()
@@ -1489,6 +1525,44 @@ def main() -> int:
     end = args.end or today.strftime("%Y%m%d")
     start = (datetime.strptime(end, "%Y%m%d").date()
              - timedelta(days=365 * args.years)).strftime("%Y%m%d")
+
+    # ----------------------------------------------------------------
+    # 장중 데이터 오염 가드 (market_guard)
+    #   크론이 지연되어 장중(09:00~15:30 KST)에 돌아도 당일 미완성 봉을 쓰지 않고
+    #   마지막 확정 거래일 종가까지만 수집한다. as_of 도 같은 날짜로 제한된다.
+    # ----------------------------------------------------------------
+    guard_now = market_guard.now(args.now)
+    settled_ymd = market_guard.kr_cutoff_ymd(guard_now)
+    log(f"[가드] {market_guard.describe(guard_now)}")
+    if args.end and args.end > settled_ymd and not args.allow_intraday:
+        log(f"[가드] --end {args.end} → {settled_ymd} (장 마감 전 당일 봉 제외)")
+        end = settled_ymd
+    elif not args.end and not args.allow_intraday:
+        end = settled_ymd
+    intraday_blocked = (not args.allow_intraday) and (
+        market_guard.kr_is_intraday(guard_now) or bool(args.end and args.end > settled_ymd))
+    start = (datetime.strptime(end, "%Y%m%d").date()
+             - timedelta(days=365 * args.years)).strftime("%Y%m%d")
+
+    # 이미 그 거래일 데이터가 있으면 전체 수집(약 2,500종목)을 건너뛴다.
+    # 크론이 겹치거나 안전장치가 수동 실행을 걸어도 중복 수집·중복 커밋을 하지 않는다.
+    if not (args.force or args.allow_intraday or args.limit or args.codes):
+        target = probe_last_trading_day(end, log)
+        current = market_guard.read_as_of(args.out)
+        if current and current.replace("-", "") >= target:
+            # 데이터는 최신인데 성과 이력만 빠진 경우(중간에 끊긴 실행)는 다시 기록한다.
+            hist = os.path.join(os.path.dirname(os.path.abspath(args.out)), "history", "kr",
+                                current[:7], f"{current}.json")
+            if os.path.exists(hist):
+                log(f"[가드] 이미 최신입니다 (기준일 {current} ≥ 마지막 거래일 {target}) — 수집을 건너뜁니다")
+                run_us_update(args, log)
+                return 0
+            log(f"[가드] 기준일 {current} 성과 이력이 없습니다 — 다시 수집합니다")
+        if target != end:
+            log(f"[가드] {end} 는 휴장일로 보입니다 → 마지막 거래일 {target} 기준으로 수집")
+            end = target
+            start = (datetime.strptime(end, "%Y%m%d").date()
+                     - timedelta(days=365 * args.years)).strftime("%Y%m%d")
 
     log(f"[1/4] 코스피200 구성종목 수집")
     k200: Dict[str, str] = {}
@@ -1591,6 +1665,11 @@ def main() -> int:
         for d_ in last_dates:
             counts[d_] = counts.get(d_, 0) + 1
         as_of = max(counts.items(), key=lambda kv: (kv[1], kv[0]))[0]
+    # 가드: 어떤 이유로든 확정 거래일을 넘는 기준일이 잡히면 잘라낸다.
+    capped_as_of = market_guard.cap_as_of(as_of, end)
+    if capped_as_of != as_of:
+        log(f"[가드] 기준일 {as_of} → {capped_as_of} (장 마감 전 봉 제외)")
+        as_of = capped_as_of
     for d, ld in zip(stocks, last_dates):
         if ld and ld != as_of:
             d["ld"] = ld          # 거래정지 등 기준일과 다른 최근 거래일
@@ -1618,6 +1697,13 @@ def main() -> int:
             "bins": BINS,
             "rsi_period": RSI_PERIOD,
             "k200_count": k200_count,
+            "as_of_cutoff": f"{end[:4]}-{end[4:6]}-{end[6:8]}",
+            "guard": {
+                "kst_now": guard_now.isoformat(timespec="seconds"),
+                "kr_phase": market_guard.kr_phase(guard_now),
+                "kr_last_settled": market_guard.kr_cutoff_iso(guard_now),
+                "intraday_blocked": bool(intraday_blocked),
+            },
             "source": "네이버 금융(일별 시세·연간 실적·배당·공시·뉴스·코스피200 구성종목·업종 분류)·KRX 상장 목록(FinanceDataReader)·WISEfn 기업모니터(기업개요·주요제품 매출구성·홈페이지)",
             "universe": "코스피·코스닥 보통주 (ETF·ETN·스팩·리츠·우선주 제외)",
             "units": {"price": "원", "marcap": "억원", "fin": "억원", "dps": "원", "dy": "%"},
@@ -1632,6 +1718,7 @@ def main() -> int:
                 "영업이익·순이익은 네이버 금융 연간 확정 실적(최근 3개 사업연도)입니다.",
                 "배당은 최근 확정 사업연도 주당배당금(dps)과 그 배당금을 현재가로 나눈 배당수익률(dy)입니다.",
                 "등락률(chg)은 일별 종가의 최근 두 거래일(전일 종가 대비) 기준이며, 코스피200(k200)은 네이버 금융 코스피200 구성종목 기준입니다.",
+                "기준일(as_of)은 한국시간 15:30 장 마감이 지난 마지막 거래일의 확정 종가까지만 반영합니다. 장중·개장 전(크론 지연 포함)에 실행되면 당일 미완성 장중 봉은 제외합니다.",
                 "최근 공시·뉴스는 상세 화면에서만 지연 로드하며(data/extras/{n}.json), 네이버 금융 제공 기준입니다.",
                 "주요 수익원(revShort)·사업 구조(revDetail)·홈페이지(w)는 WISEfn 기업모니터 기업개요와 주요제품 매출구성, 네이버 금융 업종 분류를 정리한 것으로, 상세 화면에서 지연 로드합니다.",
             ],
