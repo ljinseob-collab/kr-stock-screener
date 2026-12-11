@@ -1,7 +1,12 @@
 {
- "generated_at": "2026-12-11T09:55:07+09:00",
- "count": 5,
+ "generated_at": "2026-12-11T17:26:17+09:00",
+ "count": 6,
  "failed": [
+  {
+   "code": "0091L0",
+   "name": "엔키화이트햇",
+   "reason": "HttpError: 거래일 부족(1일)"
+  },
   {
    "code": "471800",
    "name": "에이엘로봇",
