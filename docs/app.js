@@ -7,14 +7,14 @@ const TABS = {
   kr: {
     title: '국내주식 매물대 스크리너',
     tagline: '1~5년 매물대 · 평균단가 · RSI(14) · 배당 · 3년 실적 · 공시·뉴스',
-    foot: '매일 장 마감 후 자동 갱신 (평일 18:17 KST)',
+    foot: 'KRX 정규장 종가 기준 · 매일 장 마감 후 자동 갱신 (평일 16:17 KST)',
     data: 'data/stocks.json',
     extras: 'data/extras'
   },
   us: {
     title: '미국주식 매물대 스크리너',
     tagline: 'S&P 500 · NASDAQ 100 · S&P 400 · 1~5년 매물대 · 주요 수익원 · 배당',
-    foot: '매일 미국장 마감 후 자동 갱신 (평일 18:17 KST)',
+    foot: '매일 미국장 마감 후 자동 갱신 (평일 16:17 KST)',
     data: 'data/us_stocks.json',
     meta: 'data/us_meta.json',
     extras: 'data/us_extras'

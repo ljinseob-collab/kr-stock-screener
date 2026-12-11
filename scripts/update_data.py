@@ -221,6 +221,34 @@ FDR_LISTING_CSV = ("https://raw.githubusercontent.com/FinanceData/fdr_krx_data_c
                    "refs/heads/master/data/listing/krx/{date}.csv")
 LISTING_FALLBACK_DAYS = 10   # 대체 상장목록을 며칠 전까지 거슬러 찾을지
 
+# ----------------------------------------------------------------------------
+# KRX 정규장 종가 (NXT 애프터마켓 제외)
+#   네이버 일별 시세(siseJson)는 15:30 정규장이 끝난 뒤 15:40~20:00 NXT(넥스트레이드)
+#   애프터마켓 가격을 '당일 종가'로 섞어 준다. 그래서 당일 행은 KRX 정규장 확정치로
+#   덮어쓴다. KRX(data.krx.co.kr)는 로그인·해외 IP 차단으로 CI 에서 못 쓰므로,
+#   KRX 자료로 만들어져 매일 갱신되는 FinanceData 캐시 CSV(GitHub raw, 전종목 한 파일
+#   약 400KB)를 쓴다. 이 파일은 마감 전에는 전일 값으로 먼저 생기고 마감 뒤 확정치로
+#   갱신되므로, 커밋 시각으로 '확정치'인지 확인한다.
+KRX_DAILY_CSV = FDR_LISTING_CSV
+KRX_COMMITS_API = ("https://api.github.com/repos/FinanceData/fdr_krx_data_cache/"
+                   "commits?path=data/listing/krx/{date}.csv&per_page=1")
+KRX_FRESH_FROM = (15, 40)   # KST — 이 시각 이후 커밋된 파일만 그날 확정치로 인정
+KRX_HEAL_DAYS = 5           # 최근 며칠치 행을 KRX 값으로 함께 보정할지
+KRX_WAIT_DEFAULT = 0        # 당일 확정치를 기다리는 시간(초) — 워크플로에서 20분 지정
+KRX_POLL_SECONDS = 60
+
+# main() 이 채우는 전역: {ymd: {code: (종가, 거래량)}} — 당일 행 덮어쓰기용
+KRX_OVERRIDE: Dict[str, Dict[str, tuple]] = {}
+
+
+def _env_int(name: str, default: int) -> int:
+    """환경변수 정수값(없거나 빈 값이면 기본값)."""
+    raw = (os.getenv(name) or "").strip()
+    try:
+        return int(raw)
+    except ValueError:
+        return default
+
 
 def fetch_recent_listing_csv(log, days_back: int = LISTING_FALLBACK_DAYS):
     """FinanceDataReader 의 KRX 상장목록 CSV 캐시가 당일 파일을 아직 올리지 않았을 때
@@ -408,6 +436,146 @@ def fetch_daily(code: str, start: str, end: str) -> List[List[Any]]:
         return rows
 
     return with_retry(one, tries=4, base_delay=0.8)
+
+
+# ----------------------------------------------------------------------------
+# 2-1) KRX 정규장 확정 종가 (NXT 애프터마켓 제외)
+# ----------------------------------------------------------------------------
+
+_KRX_FINAL_CACHE: Dict[str, Optional[bool]] = {}
+
+
+def _krx_date(ymd: str) -> str:
+    return f"{ymd[:4]}-{ymd[4:6]}-{ymd[6:8]}"
+
+
+def krx_file_is_final(ymd: str) -> Optional[bool]:
+    """그 날짜 KRX 전종목 파일이 '마감 뒤 확정치'로 갱신됐는지 커밋 시각으로 판단한다.
+
+    캐시 파일은 마감 전에 전일 값으로 먼저 생기고, KRX 가 당일 확정치를 공개하면
+    같은 파일이 다시 커밋된다. 그 두 경우를 구분해야 전일 값을 당일 종가로 쓰지 않는다.
+    True/False 는 판단 결과, None 은 판단 불가(API 한도·네트워크).
+    """
+    if ymd in _KRX_FINAL_CACHE:
+        return _KRX_FINAL_CACHE[ymd]
+    verdict: Optional[bool] = None
+    try:
+        r = http_get(KRX_COMMITS_API.format(date=_krx_date(ymd)),
+                     referer="https://github.com/", timeout=20, ua=UA_PC)
+        if r.status_code == 200:
+            arr = r.json()
+            if isinstance(arr, list) and arr:
+                ts = str(arr[0].get("commit", {}).get("committer", {}).get("date") or "")
+                dt = datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+                kst = dt.astimezone(timezone(timedelta(hours=9)))
+                day = datetime.strptime(ymd, "%Y%m%d").date()
+                verdict = (kst.date() > day) or (
+                    kst.date() == day and (kst.hour, kst.minute) >= KRX_FRESH_FROM)
+            else:
+                verdict = False      # 커밋 이력 없음 = 아직 그 날짜 파일 없음
+    except Exception:  # noqa: BLE001 - 판단 불가로 두고 파일 내용을 믿는다
+        verdict = None
+    _KRX_FINAL_CACHE[ymd] = verdict
+    return verdict
+
+
+def fetch_krx_daily(ymd: str, log) -> Optional[Dict[str, tuple]]:
+    """KRX 정규장 전종목 종가·거래량(그 날짜 확정치) 한 파일을 받아 {code: (종가, 거래량)} 로.
+
+    소스: FinanceData/fdr_krx_data_cache 의 data/listing/krx/{YYYY-MM-DD}.csv
+    (KRX 자료로 만들어져 매일 갱신되는 GitHub raw 파일, 전종목 약 400KB, 차단 없음).
+    """
+    import io as _io
+    import pandas as pd
+
+    url = KRX_DAILY_CSV.format(date=_krx_date(ymd))
+    try:
+        r = requests.get(url, timeout=30, headers={"User-Agent": UA_PC})
+    except Exception as exc:  # noqa: BLE001 - 네트워크 오류는 네이버 값으로 진행
+        log(f"  ! KRX 정규장 시세({ymd}) 접속 실패: {exc.__class__.__name__}")
+        return None
+    if r.status_code != 200 or len(r.content) < 1000:
+        return None                       # 아직 그 날짜 파일이 없음
+    fin = krx_file_is_final(ymd)
+    if fin is False:
+        log(f"  KRX 정규장 시세({ymd}) 파일이 아직 마감 전(전일) 값 — 확정치를 기다립니다")
+        return None
+    if fin is None:
+        log(f"  ! KRX 정규장 시세({ymd}) 확정 여부 확인 불가 — 파일 내용을 그대로 사용")
+    try:
+        df = pd.read_csv(_io.BytesIO(r.content), dtype={"Code": str}, encoding="utf-8-sig")
+    except Exception as exc:  # noqa: BLE001 - 형식이 다르면 네이버 값으로 진행
+        log(f"  ! KRX 정규장 시세({ymd}) 파싱 실패: {exc.__class__.__name__}")
+        return None
+    out: Dict[str, tuple] = {}
+    for rec in df.to_dict("records"):
+        code = str(rec.get("Code") or "").strip()
+        if not re.fullmatch(r"\d{6}", code):
+            continue
+        close = _num(rec.get("Close"))
+        vol = _num(rec.get("Volume")) or 0.0
+        if close is None or close <= 0:
+            continue
+        out[code] = (float(close), float(vol) if vol > 0 else 0.0)
+    if not out:
+        return None
+    log(f"  KRX 정규장 확정치 {ymd}: {len(out):,}종목")
+    return out
+
+
+def load_krx_overrides(end: str, log, wait_seconds: int = KRX_WAIT_DEFAULT,
+                       heal_days: int = KRX_HEAL_DAYS):
+    """기준일(end)과 그 이전 거래일들의 KRX 정규장 확정 종가를 모은다.
+
+    status: 'ok'(기준일 확정치 있음) / 'not_ready'(그날 확정치 아직 없음) /
+            'unreachable'(소스를 아예 못 받음).
+    """
+    days = [end]
+    d = datetime.strptime(end, "%Y%m%d").date()
+    for _ in range(max(0, heal_days)):
+        d -= timedelta(days=1)
+        if d.weekday() < 5:               # 주말은 건너뛴다(공휴일은 파일이 없어 자동 제외)
+            days.append(d.strftime("%Y%m%d"))
+
+    out: Dict[str, Dict[str, tuple]] = {}
+    deadline = time.time() + max(0, int(wait_seconds))
+    announced = False
+    while True:
+        for ymd in days:
+            if ymd in out:
+                continue
+            rows = fetch_krx_daily(ymd, log)
+            if rows:
+                out[ymd] = rows
+        if end in out or time.time() >= deadline:
+            break
+        if not announced:
+            log(f"  {end} KRX 정규장 확정치 공개를 기다립니다 (최대 {int(wait_seconds) // 60}분)")
+            announced = True
+        time.sleep(KRX_POLL_SECONDS)
+
+    status = "ok" if end in out else ("not_ready" if out else "unreachable")
+    log(f"  KRX 정규장 보정 대상 날짜: {', '.join(sorted(out)) or '없음'} ({status})")
+    return out, status
+
+
+def apply_krx_close(code: str, rows: List[List[Any]]) -> None:
+    """당일(또는 최근일) 행의 종가·거래량을 KRX 정규장 확정치로 덮어쓴다.
+
+    rows 는 [날짜, 종가, 거래량] 목록이다. 덮어쓰기 뒤 매물대·RSI·평균단가·등락률이
+    모두 KRX 정규장 종가 기준으로 계산된다.
+    """
+    if not KRX_OVERRIDE:
+        return
+    for r in rows:
+        per_day = KRX_OVERRIDE.get(r[0])
+        if not per_day:
+            continue
+        hit = per_day.get(code)
+        if hit and hit[0] > 0:
+            r[1] = hit[0]
+            if hit[1] > 0:
+                r[2] = hit[1]
 
 
 # ----------------------------------------------------------------------------
@@ -1326,6 +1494,7 @@ def build_stock(row: Dict[str, Any], start: str, end: str,
                 want_finance: bool = True, want_extras: bool = True) -> Dict[str, Any]:
     """종목 1개 수집·계산. 결과 딕셔너리에 k200(코스피200 여부)·chg(전일 대비 %)를 담는다."""
     rows = fetch_daily(row["code"], start, end)
+    apply_krx_close(row["code"], rows)
     if len(rows) < MIN_TRADING_DAYS:
         raise HttpError(f"거래일 부족({len(rows)}일)", retryable=False)
 
@@ -1510,6 +1679,10 @@ def main() -> int:
                     help="이미 최신 기준일 데이터가 있어도 강제로 다시 수집")
     ap.add_argument("--allow-intraday", action="store_true",
                     help="장중 가드 해제(오늘 장중 봉까지 수집 — 디버깅용)")
+    ap.add_argument("--krx-wait", type=int, default=_env_int("KRX_WAIT", KRX_WAIT_DEFAULT),
+                    help=f"당일 KRX 정규장 확정치를 기다리는 시간(초, 기본 {KRX_WAIT_DEFAULT}, 환경변수 KRX_WAIT)")
+    ap.add_argument("--no-krx", action="store_true",
+                    help="KRX 정규장 종가 보정 생략(네이버 값 그대로 — NXT 애프터마켓이 섞임)")
     ap.add_argument("--now", type=str, default="",
                     help="현재 시각 강제 지정(ISO8601, 테스트용. 예: 2026-12-11T09:55:00+09:00)")
     args = ap.parse_args()
@@ -1543,6 +1716,29 @@ def main() -> int:
         market_guard.kr_is_intraday(guard_now) or bool(args.end and args.end > settled_ymd))
     start = (datetime.strptime(end, "%Y%m%d").date()
              - timedelta(days=365 * args.years)).strftime("%Y%m%d")
+
+    # ----------------------------------------------------------------
+    # KRX 정규장 종가 확정 (NXT 애프터마켓 제외)
+    #   네이버 일별 시세의 당일 행은 15:40~20:00 NXT(넥스트레이드) 가격이 섞이므로,
+    #   당일 행을 KRX 정규장 확정치로 덮어쓴다. 그날 확정치가 아직 공개 전이면
+    #   (--krx-wait 초 동안 기다린 뒤에도) KRX 확정치가 있는 마지막 거래일까지만 반영한다.
+    # ----------------------------------------------------------------
+    krx_status = "skipped"
+    if args.no_krx:
+        log("[KRX] 정규장 종가 보정 생략(--no-krx) — 네이버 값(NXT 포함 가능)")
+    else:
+        krx_map, krx_status = load_krx_overrides(end, log, wait_seconds=max(0, args.krx_wait))
+        KRX_OVERRIDE.clear()
+        KRX_OVERRIDE.update(krx_map)
+        if krx_map and end not in krx_map:
+            last_ok = max(krx_map)
+            log(f"[KRX] {end} KRX 정규장 확정치가 아직 없습니다 → {last_ok} 기준으로 수집")
+            end = last_ok
+            start = (datetime.strptime(end, "%Y%m%d").date()
+                     - timedelta(days=365 * args.years)).strftime("%Y%m%d")
+        elif krx_status == "unreachable":
+            log("[KRX] ! KRX 정규장 소스를 받지 못했습니다 — 네이버 값으로 수집"
+                "(meta.krx.status=unreachable)")
 
     # 이미 그 거래일 데이터가 있으면 전체 수집(약 2,500종목)을 건너뛴다.
     # 크론이 겹치거나 안전장치가 수동 실행을 걸어도 중복 수집·중복 커밋을 하지 않는다.
@@ -1698,13 +1894,20 @@ def main() -> int:
             "rsi_period": RSI_PERIOD,
             "k200_count": k200_count,
             "as_of_cutoff": f"{end[:4]}-{end[4:6]}-{end[6:8]}",
+            "krx": {
+                "status": krx_status,
+                "price_basis": "KRX 정규장 종가" if KRX_OVERRIDE else "네이버 일별 시세",
+                "corrected_dates": sorted(KRX_OVERRIDE),
+                "corrected_as_of": f"{as_of[:4]}-{as_of[4:6]}-{as_of[6:8]}" in [
+                    f"{d[:4]}-{d[4:6]}-{d[6:8]}" for d in KRX_OVERRIDE],
+            },
             "guard": {
                 "kst_now": guard_now.isoformat(timespec="seconds"),
                 "kr_phase": market_guard.kr_phase(guard_now),
                 "kr_last_settled": market_guard.kr_cutoff_iso(guard_now),
                 "intraday_blocked": bool(intraday_blocked),
             },
-            "source": "네이버 금융(일별 시세·연간 실적·배당·공시·뉴스·코스피200 구성종목·업종 분류)·KRX 상장 목록(FinanceDataReader)·WISEfn 기업모니터(기업개요·주요제품 매출구성·홈페이지)",
+            "source": "네이버 금융(일별 시세·연간 실적·배당·공시·뉴스·코스피200 구성종목·업종 분류)·KRX 정규장 종가(FinanceData 캐시 CSV)·KRX 상장 목록(FinanceDataReader)·WISEfn 기업모니터(기업개요·주요제품 매출구성·홈페이지)",
             "universe": "코스피·코스닥 보통주 (ETF·ETN·스팩·리츠·우선주 제외)",
             "units": {"price": "원", "marcap": "억원", "fin": "억원", "dps": "원", "dy": "%"},
             "extra": {"shards": EXTRA_SHARDS, "disc": DISC_LIMIT, "news": NEWS_LIMIT},
@@ -1718,7 +1921,7 @@ def main() -> int:
                 "영업이익·순이익은 네이버 금융 연간 확정 실적(최근 3개 사업연도)입니다.",
                 "배당은 최근 확정 사업연도 주당배당금(dps)과 그 배당금을 현재가로 나눈 배당수익률(dy)입니다.",
                 "등락률(chg)은 일별 종가의 최근 두 거래일(전일 종가 대비) 기준이며, 코스피200(k200)은 네이버 금융 코스피200 구성종목 기준입니다.",
-                "기준일(as_of)은 장 마감(15:30)이 지난 마지막 거래일까지만 반영하며, 장중·개장 전(크론 지연 포함)에 실행되면 당일 미완성 장중 봉은 제외합니다. 당일 값은 네이버 일별 시세(시간외 단일가 포함)를 그대로 쓸니다.",
+                "기준일(as_of)은 KRX 정규장 마감(15:30) 뒤 확정 종가 기준으로 반영하며, 15:40~20:00 NXT(넥스트레이드) 애프터마켓 가격은 쓰지 않습니다. 당일 KRX 확정치가 아직 공개되지 않았으면 KRX 확정치가 있는 마지막 거래일까지만 반영합니다.",
                 "최근 공시·뉴스는 상세 화면에서만 지연 로드하며(data/extras/{n}.json), 네이버 금융 제공 기준입니다.",
                 "주요 수익원(revShort)·사업 구조(revDetail)·홈페이지(w)는 WISEfn 기업모니터 기업개요와 주요제품 매출구성, 네이버 금융 업종 분류를 정리한 것으로, 상세 화면에서 지연 로드합니다.",
             ],
