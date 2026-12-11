@@ -1,15 +1,35 @@
 name: 매물대 스크리너 데이터 갱신
 
+# 왜 이렇게 짜여 있나
+#   GitHub Actions 의 schedule 은 정시(:00)에 전 세계 크론이 몰려 10시간 넘게 지연되거나
+#   아예 누락되기도 한다. 이 저장소도 2026-12-01~12-11 실제 기록에서
+#   08:00 UTC(17:00 KST) 예정 실행이 1.5~17시간 늦게(다음 날 04~10시 KST) 뜨거나
+#   통째로 빠지는 일이 반복됐다.
+#   → (1) 정각을 피한 분(17/47/52분)으로 옮기고,
+#     (2) 하루에 몇 번 더 걸어 두되, 스크립트의 '이미 최신' 가드가 중복 실행을 몇 초 만에
+#         건너뛰게 했다(중복 수집·중복 커밋 없음).
+#     (3) 크론이 장중에 늦게 떠도 당일 미완성 봉을 종가로 쓰지 않도록 스크립트
+#         (scripts/market_guard.py)가 마지막 확정 거래일까지만 수집한다.
+
 on:
   schedule:
-    # 평일 17:00 KST (08:00 UTC) — 장 마감 후
-    - cron: '0 8 * * 1-5'
+    # 17:17 KST — 한국장 마감 후 기본 갱신 (UTC 08:17)
+    - cron: '17 8 * * 1-5'
+    # 20:47 KST — 위 실행이 지연·누락됐을 때 보충 (UTC 11:47)
+    - cron: '47 11 * * 1-5'
+    # 07:52 KST 다음날 — 개장 전 최종 보충, 금요일분은 토요일에 잡힌다 (UTC 22:52)
+    - cron: '52 22 * * 1-5'
   workflow_dispatch:
     inputs:
       limit:
         description: '테스트용: 시총 상위 N개만 수집 (비우면 전체)'
         required: false
         default: ''
+      force:
+        description: '이미 최신 기준일이어도 강제로 다시 수집'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write      # docs/data 커밋
@@ -17,6 +37,10 @@ permissions:
 concurrency:
   group: data-update
   cancel-in-progress: false
+
+env:
+  # 러너 기본 시간대는 UTC 다. 파이썬의 date.today() 등이 한국시간을 따르도록 맞춘다.
+  TZ: Asia/Seoul
 
 jobs:
   update:
@@ -37,13 +61,20 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: 장중 가드 단위 테스트
+        run: python scripts/test_market_guard.py
+
       - name: 데이터 수집 (5년 매물대·실적·시총)
         run: |
+          ARGS="--workers 10"
           if [ -n "${{ github.event.inputs.limit }}" ]; then
-            python scripts/update_data.py --workers 10 --limit ${{ github.event.inputs.limit }}
-          else
-            python scripts/update_data.py --workers 10
+            ARGS="$ARGS --limit ${{ github.event.inputs.limit }}"
           fi
+          if [ "${{ github.event.inputs.force }}" = "true" ]; then
+            ARGS="$ARGS --force"
+          fi
+          echo "python scripts/update_data.py $ARGS"
+          python scripts/update_data.py $ARGS
 
       - name: 수집 결과 요약
         run: |
@@ -52,7 +83,11 @@ jobs:
           p = 'docs/data/stocks.json'
           d = json.load(open(p, encoding='utf-8'))
           m = d['meta']
+          guard = m.get('guard') or {}
           print(f"기준일 {m['as_of']} · {m['count']}종목 · 실패 {m['failed']} · {os.path.getsize(p)/1024/1024:.2f} MB")
+          if guard:
+              print(f"가드: 한국시간 {guard.get('kst_now')} ({guard.get('kr_phase')}) · "
+                    f"확정 거래일 {guard.get('kr_last_settled')} · 장중 봉 제외 {guard.get('intraday_blocked')}")
           PY
 
       - name: 데이터 커밋 (docs 폴더가 Pages 배포 소스이므로 커밋이 곧 배포)
