@@ -5,23 +5,28 @@ name: 매물대 스크리너 데이터 갱신
 #   아예 누락되기도 한다. 이 저장소도 2026-12-01~12-11 실제 기록에서
 #   08:00 UTC(17:00 KST) 예정 실행이 1.5~17시간 늦게(다음 날 04~10시 KST) 뜨거나
 #   통째로 빠지는 일이 반복됐다.
-#   → (1) 정각을 피한 분(17분)으로 옮겨 21:17 KST(UTC 12:17) 평일 하루 한 번만 건다.
-#         16:17 실행은 당일 KRX 확정치 CSV가 아직 안 올라온 날이 많았다(최근 업로드대 16:54~21:56).
-#         확정치가 올라온 뒤 시각인 밤 21:17로 옮겨 당일 종가가 같은 날 반영되게 한다.
+#   → (1) 정각을 피한 분(47분)으로 옮겨 22:47 KST(UTC 13:47) 평일 하루 한 번만 건다.
+#         16:17 실행은 당일 KRX 확정치 CSV가 아직 안 올라온 날이 많았고, 21:17 도
+#         잠정치(16:54 등)를 확정치로 잡는 날이 있었다. KRX 확정 커밋이 최근 21:56~22:38 에
+#         올라오므로 그 뒤인 밤 22:47 에 돌려 당일 확정 종가가 같은 날 반영되게 한다.
 #     (2) 당일 종가는 KRX 정규장(15:30) 확정치만 쓴다 — 네이버 일별 시세의 당일 행은
 #         15:40~20:00 NXT(넥스트레이드) 애프터마켓 가격이 섞인다. 그래서 scripts/update_data.py
-#         가 그날 KRX 확정치(FinanceData 캐시 CSV)로 당일 행을 덮어쓴다. 확정치 공개가
-#         늦는 날은 KRX_WAIT(기본 20분)까지 기다렸다가, 그래도 없으면 KRX 확정치가 있는
-#         마지막 거래일까지만 반영한다(NXT 값으로 덮어쓰지 않음).
-#     (3) 하루 한 번이라 수동 실행과 겹쳐도 스크립트의 '이미 최신' 가드가 중복 실행을
+#         가 그날 KRX 확정치(FinanceData 캐시 CSV)로 당일 행을 덮어쓴다. 그 CSV 는 마감 직후
+#         잠정치로 먼저 커밋되고 확정치가 공개되면 다시 커밋되므로, 22:00 KST 이후 커밋만
+#         확정치로 인정한다(KRX_FRESH_FROM). 확정치 공개가 늦는 날은 KRX_WAIT(기본 20분)까지
+#         기다렸다가, 그래도 없으면 KRX 확정치가 있는 마지막 거래일까지만 반영한다
+#         (NXT 값·잠정치로 덮어쓰지 않음).
+#     (3) 미국(S&P 500·S&P 400·NASDAQ 100 약 920종목)도 같은 실행에서 함께 갱신한다.
+#         뉴욕시간 16:00 마감이 지난 마지막 거래일까지만 쓰는 장중 가드는
+#         scripts/market_guard.py 가 국내와 똑같이 막는다(이미 최신이면 몇 초 만에 건너뜀).
+#     (4) 하루 한 번이라 수동 실행과 겹쳐도 스크립트의 '이미 최신' 가드가 중복 실행을
 #         몇 초 만에 건너뛰게 했다(중복 수집·중복 커밋 없음).
-#     (4) 크론이 장중에 늦게 떠도 당일 미완성 봉을 종가로 쓰지 않도록 스크립트
-#         (scripts/market_guard.py)가 마지막 확정 거래일까지만 수집한다.
+#     (5) 미국 수집은 continue-on-error — 미국 쪽이 실패해도 국내 데이터 커밋·배포는 끝까지 간다.
 
 on:
   schedule:
-    # 21:17 KST — KRX 정규장 확정치가 올라온 뒤 하루 한 번 갱신 (UTC 12:17, 평일)
-    - cron: '17 12 * * 1-5'
+    # 22:47 KST — KRX 정규장 확정치가 올라온 뒤 하루 한 번 갱신 (UTC 13:47, 평일)
+    - cron: '47 13 * * 1-5'
   workflow_dispatch:
     inputs:
       limit:
@@ -30,6 +35,11 @@ on:
         default: ''
       force:
         description: '이미 최신 기준일이어도 강제로 다시 수집'
+        required: false
+        type: boolean
+        default: false
+      skip_us:
+        description: '미국 데이터 수집 건너뛰기 (국내만 갱신)'
         required: false
         type: boolean
         default: false
@@ -50,7 +60,7 @@ env:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: 저장소 체크아웃
         uses: actions/checkout@v4
@@ -66,10 +76,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: 장중 가드 단위 테스트
-        run: python scripts/test_market_guard.py
+      - name: 장중 가드 · KRX 확정치 판별 단위 테스트
+        run: |
+          python scripts/test_market_guard.py
+          python scripts/test_krx_fresh.py
 
-      - name: 데이터 수집 (5년 매물대·실적·시총)
+      - name: 국내 데이터 수집 (5년 매물대·실적·시총)
         run: |
           ARGS="--workers 10"
           if [ -n "${{ github.event.inputs.limit }}" ]; then
@@ -81,7 +93,7 @@ jobs:
           echo "python scripts/update_data.py $ARGS"
           python scripts/update_data.py $ARGS
 
-      - name: 수집 결과 요약
+      - name: 국내 수집 결과 요약
         run: |
           python - <<'PY'
           import json, os
@@ -99,11 +111,37 @@ jobs:
                     f"KRX 보정 {len(krx.get('corrected_dates') or [])}일 {krx.get('corrected_dates')}")
           PY
 
+      - name: 미국 데이터 수집 (S&P 500·S&P 400·NASDAQ 100)
+        if: ${{ github.event.inputs.skip_us != 'true' }}
+        continue-on-error: true
+        run: |
+          ARGS="--workers 10"
+          if [ "${{ github.event.inputs.force }}" = "true" ]; then
+            ARGS="$ARGS --force"
+          fi
+          echo "python scripts/update_us_data.py $ARGS"
+          python scripts/update_us_data.py $ARGS
+
+      - name: 미국 수집 결과 요약
+        if: ${{ github.event.inputs.skip_us != 'true' }}
+        continue-on-error: true
+        run: |
+          python - <<'PY'
+          import json
+          m = json.load(open('docs/data/us_meta.json', encoding='utf-8'))
+          g = m.get('guard') or {}
+          print(f"미국 기준일 {m['as_of']} · {m['count']}종목 · 실패 {m['failed']}")
+          if g:
+              print(f"가드: 뉴욕 {g.get('us_phase')} · 확정 거래일 {g.get('us_last_settled')} · "
+                    f"장중 봉 제외 {g.get('intraday_blocked')}")
+          PY
+
       - name: 데이터 커밋 (docs 폴더가 Pages 배포 소스이므로 커밋이 곧 배포)
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/data/stocks.json docs/data/failed.json
+          # 국내·미국 데이터와 성과 검증 집계(performance.json·history·names)를 함께 커밋한다.
+          git add docs/data
           if git diff --cached --quiet; then
             echo "변경 없음"
             exit 0
