@@ -1128,6 +1128,14 @@ def main() -> int:
             log(f"  [가드] 기준일 {as_of} → {capped} (장중 미완성 봉 제외)")
             as_of = capped
     as_of_dash = f"{as_of[:4]}-{as_of[4:6]}-{as_of[6:8]}"
+    # 가드: 이미 저장된 기준일보다 과거가 나오면 덮어쓰지 않는다.
+    #   Yahoo 노드가 하루 늦은 봉만 주면 기준일이 하루 뒤로 가는데, 그 상태가 저장되면
+    #   다음 실행도 그 날짜를 '최신'으로 보고 멈춰 데이터가 계속 뒤처진다.
+    #   (2026-12-12 CI 실행에서 실제로 12-11 → 12-10 로 되돌아간 일이 있었다)
+    if prev and not args.limit and as_of_dash < prev:
+        log(f"  [가드] 새 기준일 {as_of_dash} 가 이미 저장된 기준일 {prev} 보다 이전입니다"
+            " — 뒤로 가지 않도록 저장을 건너뜁니다")
+        return 0
     for d, ld in zip(stocks, last_dates):
         if ld and ld != as_of:
             d["ld"] = f"{ld[:4]}-{ld[4:6]}-{ld[6:8]}"
