@@ -232,7 +232,13 @@ LISTING_FALLBACK_DAYS = 10   # 대체 상장목록을 며칠 전까지 거슬러
 KRX_DAILY_CSV = FDR_LISTING_CSV
 KRX_COMMITS_API = ("https://api.github.com/repos/FinanceData/fdr_krx_data_cache/"
                    "commits?path=data/listing/krx/{date}.csv&per_page=1")
-KRX_FRESH_FROM = (15, 40)   # KST — 이 시각 이후 커밋된 파일만 그날 확정치로 인정
+# KST — 이 시각 이후 커밋된 파일만 그날 KRX 확정치로 인정한다.
+#   2026-12-11 사례: 같은 파일이 16:54(마감 직후 잠정치) → 22:38(확정치)로 두 번 커밋됐는데,
+#   15:40 기준으로는 16:54 잠정치가 확정치로 통과해 삼성전자 176,700원(확정 175,900원)이 들어갔다.
+#   확정 커밋이 보통 21:56~22:38 에 올라오므로 22:00 이후 커밋만 확정치로 본다.
+#   (크론도 22:47 KST 로 옮겨 확정 커밋 뒤에 돈다. 22:00 이전 커밋이면 그날 값은
+#    잠정치를 쓰지 않고 KRX 확정치가 있는 마지막 거래일까지만 반영한다.)
+KRX_FRESH_FROM = (22, 0)
 KRX_HEAL_DAYS = 5           # 최근 며칠치 행을 KRX 값으로 함께 보정할지
 KRX_WAIT_DEFAULT = 0        # 당일 확정치를 기다리는 시간(초) — 워크플로에서 20분 지정
 KRX_POLL_SECONDS = 60
@@ -449,11 +455,31 @@ def _krx_date(ymd: str) -> str:
     return f"{ymd[:4]}-{ymd[4:6]}-{ymd[6:8]}"
 
 
+def krx_commit_is_final(ymd: str, commit_ts: str) -> Optional[bool]:
+    """커밋 시각(UTC ISO8601)이 그 날짜의 KRX 확정치 커밋인지 판단한다(순수 함수·테스트용).
+
+    - 그 날짜보다 뒤 날짜의 커밋 → 이미 확정된 파일이므로 True
+    - 같은 날짜 커밋 → KST 기준 KRX_FRESH_FROM(22:00) 이후일 때만 True (그 전은 잠정치)
+    - 시각을 읽을 수 없으면 None(판단 불가)
+    """
+    try:
+        dt = datetime.strptime(commit_ts.strip(), "%Y-%m-%dT%H:%M:%SZ")
+    except (ValueError, AttributeError):
+        return None
+    kst = dt.replace(tzinfo=timezone.utc).astimezone(timezone(timedelta(hours=9)))
+    try:
+        day = datetime.strptime(ymd, "%Y%m%d").date()
+    except ValueError:
+        return None
+    return (kst.date() > day) or (
+        kst.date() == day and (kst.hour, kst.minute) >= KRX_FRESH_FROM)
+
+
 def krx_file_is_final(ymd: str) -> Optional[bool]:
     """그 날짜 KRX 전종목 파일이 '마감 뒤 확정치'로 갱신됐는지 커밋 시각으로 판단한다.
 
     캐시 파일은 마감 전에 전일 값으로 먼저 생기고, KRX 가 당일 확정치를 공개하면
-    같은 파일이 다시 커밋된다. 그 두 경우를 구분해야 전일 값을 당일 종가로 쓰지 않는다.
+    같은 파일이 다시 커밋된다. 그 두 경우를 구분해야 전일·잠정치를 당일 종가로 쓰지 않는다.
     True/False 는 판단 결과, None 은 판단 불가(API 한도·네트워크).
     """
     if ymd in _KRX_FINAL_CACHE:
@@ -465,12 +491,9 @@ def krx_file_is_final(ymd: str) -> Optional[bool]:
         if r.status_code == 200:
             arr = r.json()
             if isinstance(arr, list) and arr:
+                # per_page=1 이므로 arr[0] 이 가장 최근 커밋이다.
                 ts = str(arr[0].get("commit", {}).get("committer", {}).get("date") or "")
-                dt = datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-                kst = dt.astimezone(timezone(timedelta(hours=9)))
-                day = datetime.strptime(ymd, "%Y%m%d").date()
-                verdict = (kst.date() > day) or (
-                    kst.date() == day and (kst.hour, kst.minute) >= KRX_FRESH_FROM)
+                verdict = krx_commit_is_final(ymd, ts)   # None = 커밋 시각 판단 불가
             else:
                 verdict = False      # 커밋 이력 없음 = 아직 그 날짜 파일 없음
     except Exception:  # noqa: BLE001 - 판단 불가로 두고 파일 내용을 믿는다
@@ -1921,7 +1944,7 @@ def main() -> int:
                 "영업이익·순이익은 네이버 금융 연간 확정 실적(최근 3개 사업연도)입니다.",
                 "배당은 최근 확정 사업연도 주당배당금(dps)과 그 배당금을 현재가로 나눈 배당수익률(dy)입니다.",
                 "등락률(chg)은 일별 종가의 최근 두 거래일(전일 종가 대비) 기준이며, 코스피200(k200)은 네이버 금융 코스피200 구성종목 기준입니다.",
-                "기준일(as_of)은 KRX 정규장 마감(15:30) 뒤 확정 종가 기준으로 반영하며, 15:40~20:00 NXT(넥스트레이드) 애프터마켓 가격은 쓰지 않습니다. 당일 KRX 확정치가 아직 공개되지 않았으면 KRX 확정치가 있는 마지막 거래일까지만 반영합니다.",
+                "기준일(as_of)은 KRX 정규장 마감(15:30) 뒤 확정 종가 기준으로 반영하며, 15:40~20:00 NXT(넥스트레이드) 애프터마켓 가격은 쓰지 않습니다. FinanceData 캐시 CSV 가 마감 직후의 잠정치인지 확정치인지는 커밋 시각으로 가려 22:00 KST 이후 커밋만 확정치로 인정하며, 당일 확정치가 아직 공개되지 않았으면 KRX 확정치가 있는 마지막 거래일까지만 반영합니다.",
                 "최근 공시·뉴스는 상세 화면에서만 지연 로드하며(data/extras/{n}.json), 네이버 금융 제공 기준입니다.",
                 "주요 수익원(revShort)·사업 구조(revDetail)·홈페이지(w)는 WISEfn 기업모니터 기업개요와 주요제품 매출구성, 네이버 금융 업종 분류를 정리한 것으로, 상세 화면에서 지연 로드합니다.",
             ],
