@@ -37,7 +37,8 @@ const state = {
   preset: 'all',
   period: 5,      // 매물대 기준 기간(년): 1~5
   watch: new Set(),   // 관심종목 코드
-  watchOnly: false    // ⭐ 관심종목만 보기
+  watchOnly: false,   // ⭐ 관심종목만 보기
+  stockPages: { kr: new Set(), us: new Set() }   // 개별 페이지(/stock/{CODE}/)가 있는 종목 — data/stock_pages.json
 };
 
 const isUS = () => state.tab === 'us';
@@ -224,6 +225,35 @@ async function loadTab(tab) {
 async function switchTab(tab) {
   if (tab === state.tab && state.cache[tab]) return;
   await loadTab(tab);
+}
+
+/* 종목별 페이지 목록(data/stock_pages.json) — 상세 창의 '📄 상세 페이지' 버튼을 이 목록으로만 보인다 */
+async function loadStockPages() {
+  try {
+    const res = await fetch('data/stock_pages.json', { cache: 'no-cache' });
+    if (!res.ok) return;
+    const d = await res.json();
+    state.stockPages.kr = new Set((d.kr || []).map(String));
+    state.stockPages.us = new Set((d.us || []).map(String));
+    const panel = document.getElementById('detail');
+    if (panel && !panel.hidden && panel.dataset.code) openDetail(panel.dataset.code, true);
+  } catch (e) { /* 목록이 없으면 버튼만 안 보인다 */ }
+}
+
+/* /?code=005930&market=kr|us — 종목 페이지의 '스크리너에서 열기' 로 들어오면 그 종목 상세 창을 바로 연다 */
+function findStock(code) {
+  const up = String(code).toUpperCase();
+  return state.all.find(s => String(s.c).toUpperCase() === up) || null;
+}
+
+async function openFromQuery() {
+  if (!DEEP_CODE) return;
+  let hit = findStock(DEEP_CODE);
+  if (!hit && DEEP_MARKET !== 'kr' && !state.cache.us) {
+    await loadTab('us');
+    hit = findStock(DEEP_CODE);
+  }
+  if (hit) openDetail(hit.c);
 }
 
 function activateTab(tab) {
@@ -426,8 +456,100 @@ function filterRows() {
   out.sort(sorters[f.sort] || sorters.mc);
   state.rows = out;
   state.shown = 0;
+  renderHook();
   renderRows();
   updateFilterCount();
+}
+
+/* ---------------- 🔥 오늘의 매수검토 TOP 3 (상단 하이라이트) ----------------
+   현재 탭 전체 종목에서 '내 기준 전체 통과' → (없으면) '과매도 반등' → (없으면) '매물대 하단+과매도'
+   순으로 후보를 잡고, 내 기준 매력도가 높은 3개를 골라 보여 준다. 누르면 그 종목 상세 창.
+   화면의 필터(프리셋·검색)와 상관없이 탭 전체 기준이라, 탭을 바꾸거나 기간을 바꾸면 함께 갱신된다. */
+function hookScore(s) {
+  const clamp = x => Math.max(0, Math.min(1, x));
+  const cum = cumOf(s);
+  const rsi = s.rsi || 0;
+  const v = vpOf(s);
+  const vg = (v && v.vwap) ? (s.p / v.vwap - 1) * 100 : null;      // 음수면 평균단가 아래
+  let sc = 0;
+  if (cum !== null) sc += clamp((45 - cum) / 45) * 35;               // 매물대 여유 35
+  if (rsi > 0) sc += clamp((45 - rsi) / 20) * 25;                    // RSI 여유 25
+  if (vg !== null) sc += clamp(-vg / 15) * 15;                       // 5년 평균단가 아래 15
+  if (s.pass === 1) sc += 15;                                        // 영업익×10 통과 15
+  else if (s.mult > 0) sc += clamp((10 - s.mult) / 10) * 15;         // 미달이면 10배에 가까울수록 일부
+  const op = finState(s, 1);
+  if (op) sc += op.key === 'green' ? 6 : (op.key === 'blue' ? 3 : 0); // 3년 흑자 6
+  if (s.dy > 0) sc += clamp(s.dy / 3) * 4;                            // 배당 4
+  return Math.round(sc);
+}
+
+function hookPicks() {
+  const pools = [
+    { key: 'mine', label: '내 기준 전체 통과', fn: isMine },
+    { key: 'bounce', label: '과매도 반등', fn: isBounce },
+    { key: 'bottom', label: '매물대 하단 + 과매도', fn: s => (cumOf(s) ?? 100) <= 30 && s.rsi > 0 && s.rsi <= 35 }
+  ];
+  for (const p of pools) {
+    const list = state.all.filter(p.fn).map(s => ({ s, score: hookScore(s) }));
+    if (list.length) {
+      list.sort((a, b) => b.score - a.score
+        || ((cumOf(a.s) ?? 101) - (cumOf(b.s) ?? 101))
+        || ((a.s.rsi ?? 101) - (b.s.rsi ?? 101))
+        || ((b.s.mc || 0) - (a.s.mc || 0)));
+      return { pool: p, count: list.length, top: list.slice(0, 3) };
+    }
+  }
+  return { pool: null, count: 0, top: [] };
+}
+
+/* 핵심 한 줄 — 현재가 · 매물대 위치 · RSI · 실적 (값이 없는 항목은 빼고 적는다) */
+function hookWhy(s) {
+  const bits = [fmtPrice(s.p) + (isUS() ? '' : '원')];
+  const cum = cumOf(s);
+  const t = posTier(cum);
+  if (t) bits.push(`${t.dot} ${t.label} ${cum}%`);
+  if (s.rsi > 0) {
+    const d = rsiDirOf(s);
+    bits.push('RSI ' + s.rsi.toFixed(1) + (d === 'up' ? ' ↗' : (d === 'down' ? ' ↘' : '')));
+  }
+  const op = finState(s, 1);
+  if (op) bits.push(`${op.icon} ${op.label}`);
+  return bits.join(' · ');
+}
+
+function renderHook() {
+  const sec = document.getElementById('hook');
+  const box = document.getElementById('hook-list');
+  if (!sec || !box) return;
+  if (!state.all.length) return;          // 데이터가 오기 전에는 빈 카드를 보여 주지 않는다
+  const { pool, count, top } = hookPicks();
+  sec.hidden = false;
+  const sub = document.getElementById('hook-sub');
+  if (sub) sub.textContent = pool
+    ? `${pool.label} ${nf.format(count)}종목 · 내 기준 매력도 상위`
+    : '지금은 뚜렷한 신호 종목이 없습니다';
+  if (!pool) {
+    box.innerHTML = '<p class="hook-empty">지금은 내 기준·과매도 반등에 걸린 종목이 없습니다. 필터를 바꾸거나 장 마감 뒤 갱신된 데이터로 다시 보세요.</p>';
+    return;
+  }
+  box.innerHTML = top.map(({ s, score }, i) => {
+    const chg = (typeof s.chg === 'number') ? s.chg : null;
+    const cls = chg === null ? 'flat' : (chg > 0 ? 'up' : (chg < 0 ? 'down' : 'flat'));
+    const chgTxt = chg === null ? '–' : (chg > 0 ? '▲' : (chg < 0 ? '▼' : '')) + Math.abs(chg).toFixed(2) + '%';
+    return `<button type="button" class="hook-item" data-code="${esc(s.c)}" title="${esc(s.n + ' · 눌러서 상세 보기')}">
+      <span class="hook-rk">${i + 1}</span>
+      <span class="hook-body">
+        <span class="hook-l1">
+          <b class="hook-name">${esc(s.n)}</b>
+          <span class="hook-code">${esc(s.c)}</span>
+          <span class="hook-sc" title="내 기준 매력도(0~100) — 매물대 위치 35 · RSI 25 · 5년 평균단가 이하 15 · 영업익×10 통과 15 · 3년 흑자 6 · 배당 4">매력도 ${score}</span>
+          <span class="hook-chg ${cls}" title="전일 종가 대비">${chgTxt}</span>
+        </span>
+        <span class="hook-why">${esc(hookWhy(s))}</span>
+      </span>
+      <span class="hook-go" aria-hidden="true">›</span>
+    </button>`;
+  }).join('');
 }
 
 /* ---------------- 렌더 ---------------- */
@@ -804,7 +926,8 @@ function openDetail(code, keepPos) {
   d.hidden = false;
   document.body.style.overflow = 'hidden';
   if (!keepPos && !wasOpen) {
-    d.querySelector('.detail-panel').scrollTop = 0;
+    const body = document.getElementById('d-body');
+    if (body) body.scrollTop = 0;          // 스크롤은 #d-body 에서만 — 닫기 X 는 위에 고정
     d.querySelector('.close').focus({ preventScroll: true });
   }
   loadExtras(s);
@@ -930,8 +1053,17 @@ function detailHtml(s) {
     <p class="dnote">매물대는 최근 ${P}년 일별 ${isUS() ? '수정' : ''}종가·거래량을 20개 가격대로 나눈 분포입니다. 현재가 이하 누적 비중이 낮을수록 위쪽 매물이 적은 하단 구간입니다. 투자 판단 전 ${isUS() ? 'SEC 공시' : '공시'}로 다시 확인하세요.</p>`;
 }
 
+/* 개별 페이지(/stock/{CODE}/)가 있는 종목만 '📄 상세 페이지' 버튼 — data/stock_pages.json 기준 */
+function pageLink(s) {
+  const set = state.stockPages[state.tab];
+  if (!set || !set.has(String(s.c))) return '';
+  return `<a class="page" href="/stock/${encodeURIComponent(s.c)}/" target="_blank" rel="noopener"` +
+    ` title="이 종목의 매물대·RSI·3년 실적·주요 수익원을 한 페이지로">📄 상세 페이지 ↗</a>`;
+}
+
 function krLinks(s) {
   return `<div class="links">
+      ${pageLink(s)}
       <a class="primary" href="https://stock.naver.com/domestic/stock/${s.c}/price" target="_blank" rel="noopener">네이버 금융</a>
       <a href="https://stock.naver.com/domestic/stock/${s.c}/notice" target="_blank" rel="noopener">네이버 공시</a>
       <a href="https://dart.fss.or.kr/dsab007/main.do?option=corp&amp;textCrpNm=${encodeURIComponent(s.n)}" target="_blank" rel="noopener">DART 공시</a>
@@ -953,6 +1085,7 @@ function usLinks(s) {
     ? `<a class="primary" href="${naverWorldUrl(s)}" target="_blank" rel="noopener">네이버 해외증권</a>` : '';
   const yahoo = `<a class="${s.nv ? '' : 'primary'}" href="https://finance.yahoo.com/quote/${encodeURIComponent(s.c)}/" target="_blank" rel="noopener">Yahoo Finance</a>`;
   return `<div class="links">
+      ${pageLink(s)}
       ${nvLink}
       ${yahoo}
       <a href="${sec}" target="_blank" rel="noopener">SEC 공시</a>
@@ -1262,6 +1395,18 @@ function bindEvents() {
 
   document.getElementById('more').addEventListener('click', () => renderRows(true));
 
+  /* 🔥 상단 매수검토 TOP 3 — 누른 종목의 상세 창을 바로 연다(클릭 기록은 GA4 이벤트로 남긴다) */
+  const hookSec = document.getElementById('hook');
+  if (hookSec) hookSec.addEventListener('click', e => {
+    const el = e.target.closest('.hook-item[data-code]');
+    if (!el) return;
+    if (typeof window.gtag === 'function') {
+      const rk = el.querySelector('.hook-rk');
+      window.gtag('event', 'hook_click', { code: el.dataset.code, market: state.tab, rank: rk ? rk.textContent : '' });
+    }
+    openDetail(el.dataset.code);
+  });
+
   document.getElementById('detail').addEventListener('click', e => {
     if (e.target.closest('[data-close]')) closeDetail();
   });
@@ -1285,12 +1430,17 @@ function bindEvents() {
 bindEvents();
 /* ?view=perf · #perf 바로가기: 종목 데이터(2.5MB)를 기다리지 않고 성과 검증부터 연다 */
 const PERF_DEEP = new URLSearchParams(location.search).get('view') === 'perf' || location.hash === '#perf';
+/* /?code=005930&market=kr|us — 종목 페이지(/stock/...)의 '스크리너에서 열기' 링크로 들어오면 그 종목 상세 창을 바로 연다 */
+const DEEP_CODE = (new URLSearchParams(location.search).get('code') || '').trim();
+const DEEP_MARKET = (new URLSearchParams(location.search).get('market') || '').trim().toLowerCase();
 if (PERF_DEEP) openPerf();
-loadTab('kr').then(() => {
+loadStockPages();
+loadTab(DEEP_MARKET === 'us' ? 'us' : 'kr').then(() => {
   loadWatch();
   initFilterToggle();
   if (state.meta) filterRows();   // 저장된 관심종목 별 표시 반영
   updateWatchCount();
+  openFromQuery();
   if (PERF_DEEP) openPerf();
 }).catch(err => {
   setStatus('데이터를 불러오지 못했습니다: ' + err.message, true);

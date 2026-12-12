@@ -6,7 +6,7 @@
 <meta name="color-scheme" content="light dark">
 <title>국내·미국 주식 매물대 스크리너 · 1~5년 매물대·재무·배당·RSI</title>
 <meta name="description" content="코스피·코스닥 보통주 2,500여 종목과 미국 S&P 500·NASDAQ 100·S&P 400 약 920종목의 1~5년 매물대(POC·누적 백분위), 평균단가(VWAP), RSI(14), 3년 영업이익·순이익, 배당수익률, 주요 수익원, 최근 뉴스·공시, 시가총액을 한 화면에서 거르는 스크리너.">
-<link rel="stylesheet" href="style.css?v=20261208a">
+<link rel="stylesheet" href="style.css?v=20261212a">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232f45d0'/%3E%3Cpath d='M7 21l5-7 4 4 4-6 5 5' stroke='%23fff' stroke-width='2.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 
 <!-- Google tag (gtag.js) -->
@@ -44,6 +44,16 @@
 </header>
 
 <main>
+  <!-- 🔥 오늘의 매수검토 TOP 3 — app.js 의 renderHook() 이 현재 탭 종목으로 채운다 -->
+  <section class="hook" id="hook" aria-label="오늘의 매수검토 TOP 3" hidden>
+    <div class="hook-head">
+      <h2 class="hook-t">🔥 오늘의 매수검토 TOP 3</h2>
+      <span class="hook-sub" id="hook-sub">내 기준 전체 통과 · 매력도 상위</span>
+      <a class="hook-link" href="https://mohading.com/stock-guide.html" target="_blank" rel="noopener">이용 가이드 보기 ↗</a>
+    </div>
+    <div class="hook-list" id="hook-list"></div>
+  </section>
+
   <section class="presets" aria-label="프리셋">
     <button class="preset active" data-preset="all">전체 종목 <span class="pill" id="cnt-all">–</span></button>
     <button class="preset" data-preset="bottom">매물대 하단 + 과매도(RSI≤35) <span class="pill" id="cnt-bottom">–</span></button>
@@ -406,6 +416,15 @@
 
   <footer class="foot">
     <p class="foot-meta"><span id="generated">–</span> · <span id="foot-note">KRX 정규장 종가 기준 · 매일 장 마감 후 자동 갱신 (평일 22:47 KST)</span></p>
+    <p class="foot-note">점수·신호는 개인 기준 계산이며 투자 권유가 아닙니다. 투자 판단과 책임은 본인에게 있습니다.</p>
+    <details class="foot-more">
+      <summary>기준 · 데이터 안내 보기</summary>
+      <div class="foot-more-body">
+        <p><b>내 기준</b> — ① 3년 연속 흑자 ② 영업이익 × 10 &gt; 시가총액 ③ 매물대 위치 누적 30% 이하(바닥권) ④ 현재가 ≤ 기간 평균단가(VWAP) ⑤ RSI(14) 35 이하. 다섯 가지를 모두 통과하면 <b>내 기준 전체 통과</b>입니다. <b>과매도 반등</b>은 RSI(14) 35 이하이면서 전일보다 RSI가 올라선(↗) 종목입니다.</p>
+        <p><b>매물대 · 실적</b> — 매물대는 선택 기간(1~5년) 일별 종가·거래량을 가격 20구간으로 나눠 쌓은 분포이고, <b>매물대 위치</b>는 현재가 이하 가격대에 쌓인 거래량 비율입니다(30% 이하 🟢 바닥권 · 70% 초과 🔴 상단). <b>POC</b>는 거래량이 가장 많았던 가격대, <b>평균단가</b>는 거래량 가중평균입니다. <b>실적 4색</b>은 최근 3개 사업연도 영업이익·순이익으로 🟢 3년 흑자 · 🔵 흑자전환 · 🟡 최근 적자 · 🔴 계속 적자로 나눕니다.</p>
+        <p><b>데이터</b> — 일별 시세·연간 실적·배당·공시·뉴스: 네이버 금융, 가격은 <b>KRX 정규장(15:30) 확정 종가</b>(NXT 애프터마켓 제외). 미국은 Yahoo Finance 수정주가·SEC EDGAR, 종목 목록은 KRX 상장 목록·S&amp;P 500·NASDAQ 100·S&amp;P 400 구성종목, 기업개요·주요제품 매출구성은 WISEfn 기업모니터입니다. 평일 22:47 KST에 자동 갱신하며, 계산식은 각 화면 아래 <b>지표 계산 방식과 데이터 출처</b>와 <a href="https://mohading.com/stock-guide.html">주식 스크리너 가이드</a>에 있습니다.</p>
+      </div>
+    </details>
     <details class="foot-faq">
       <summary>❓ 사용법 · 자주 묻는 질문</summary>
       <div class="foot-faq-body">
@@ -417,6 +436,7 @@
       </div>
     </details>
     <nav class="foot-nav" aria-label="사이트 안내">
+      <a href="/stock/" title="종목별 분석 페이지 전체 보기">종목 전체 색인<!-- stock-idx:start --> <b>363</b>종목<!-- stock-idx:end --></a>
       <a href="https://mohading.com/">모하딩 홈</a>
       <a href="https://mohading.com/stock-guide.html">주식 가이드</a>
       <a href="https://alpha.mohading.com/">알파코인 스크리너</a>
@@ -455,6 +475,6 @@
   </aside>
 </div>
 
-<script src="app.js?v=20261207c"></script>
+<script src="app.js?v=20261212a"></script>
 </body>
 </html>

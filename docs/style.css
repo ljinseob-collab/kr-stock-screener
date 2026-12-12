@@ -424,14 +424,21 @@ body[data-tab="us"] .cell.name .code-line{flex:1 0 100%}
 .detail{position:fixed;inset:0;z-index:60}
 .detail[hidden]{display:none}
 .detail-backdrop{position:absolute;inset:0;background:rgba(16,24,40,.42);backdrop-filter:blur(2px)}
+/* 메인 카드는 스크롤하지 않는다 — 본문(#d-body)만 스크롤해 닫기 X 가 스크롤에 밀리지 않게 한다 */
 .detail-panel{
   position:absolute;top:0;right:0;bottom:0;width:min(560px,100%);
   background:var(--card);box-shadow:-10px 0 40px rgba(16,24,40,.18);
-  overflow-y:auto;overscroll-behavior:contain;padding:18px 20px 32px;
+  display:flex;flex-direction:column;overflow:hidden;
+  padding:16px 20px 0;
   animation:slide .18s ease-out;
 }
+/* 상세 창의 유일한 스크롤 영역 — 머리말·가이드·닫기 X 는 흐름 밖에 남는다 */
+#d-body{
+  flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;
+  -webkit-overflow-scrolling:touch;padding-bottom:32px;padding-right:2px;
+}
 @keyframes slide{from{transform:translateX(24px);opacity:.6}to{transform:none;opacity:1}}
-.detail-top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:6px}
+.detail-top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:6px;flex:0 0 auto}
 .detail-top h2{font-size:21px;letter-spacing:-.02em}
 .detail-top p{font-size:12.5px;margin-top:3px}
 .dtop-actions{display:flex;align-items:center;gap:6px;flex:0 0 auto}
@@ -440,8 +447,9 @@ body[data-tab="us"] .cell.name .code-line{flex:1 0 100%}
 
 /* 상세 화면 안의 매물대 기간 전환 */
 .d-period{
-  display:flex;align-items:center;gap:8px;margin:10px 0 4px;padding:7px 10px;
+  display:flex;align-items:center;gap:8px;margin:10px 0 0;padding:7px 10px;
   background:var(--card-2);border:1px solid var(--line-2);border-radius:11px;
+  flex:0 0 auto;position:relative;z-index:2;box-shadow:0 6px 6px -6px rgba(16,24,40,.18);
 }
 .dp-title{font-size:11.5px;font-weight:700;color:var(--muted);white-space:nowrap}
 .d-period .seg{flex:1 1 auto}
@@ -622,10 +630,12 @@ a.ri .ri-t{color:var(--ink-2)}
   .result-head{padding:11px 12px}
   .legend{display:none}
   .detail-panel{
-    top:auto;left:0;right:0;bottom:0;width:100%;height:90vh;
-    border-radius:18px 18px 0 0;padding:16px 16px 28px;
+    top:auto;left:0;right:0;bottom:0;width:100%;height:auto;
+    max-height:90vh;max-height:92dvh;   /* dvh: 주소창이 보이는 실제 높이 — 위가 화면 밖으로 밀리지 않는다 */
+    border-radius:18px 18px 0 0;padding:14px 16px 0;
     animation:up .2s ease-out;
   }
+  #d-body{padding-bottom:28px}
   @keyframes up{from{transform:translateY(30px);opacity:.6}to{transform:none;opacity:1}}
   .dstats{grid-template-columns:repeat(2,1fr)}
   .guide-body dl{grid-template-columns:1fr;gap:2px}
@@ -891,3 +901,97 @@ body[data-view="perf"] #perf-view{display:block}
   .hist-table th,.hist-table td{padding:6px 5px}
   .perf-hist-search input{max-width:none}
 }
+
+/* ================= 🔥 오늘의 매수검토 TOP 3 (상단 하이라이트) =================
+   프리셋 줄 위에 들어가는 얇은 1장 카드. PC는 3칸 가로 1줄, 모바일은 3개 컴팩트 행(세로).
+   누르면 그 종목 상세 창. 값은 app.js 의 renderHook() 이 현재 탭 종목에서 채운다. */
+.hook{
+  margin:0 0 12px;background:var(--card);border:1px solid var(--line);border-radius:12px;
+  box-shadow:0 1px 2px rgba(16,24,40,.05);padding:10px 13px;
+}
+.hook[hidden]{display:none}
+.hook-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;row-gap:2px}
+.hook-t{
+  font-size:13.5px;font-weight:780;letter-spacing:-.015em;color:var(--ink);margin:0;
+  display:inline-flex;align-items:center;gap:4px;
+}
+.hook-sub{font-size:11.5px;color:var(--muted);font-weight:600}
+.hook-link{
+  margin-left:auto;font-size:12px;font-weight:700;color:var(--accent);
+  text-decoration:none;white-space:nowrap;padding:2px 0;
+}
+.hook-link:hover{text-decoration:underline;text-underline-offset:2px}
+.hook-list{display:grid;margin-top:7px;border-top:1px solid var(--line-2)}
+.hook-item{
+  display:flex;align-items:center;gap:9px;width:100%;min-width:0;
+  padding:8px 2px;background:none;border:0;border-bottom:1px solid var(--line-2);
+  text-align:left;border-radius:6px;font:inherit;color:inherit;cursor:pointer;
+}
+.hook-item:last-child{border-bottom:0}
+.hook-item:hover{background:var(--card-2)}
+.hook-item:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.hook-item:first-child .hook-rk{color:var(--accent)}
+.hook-rk{
+  flex:0 0 auto;width:12px;text-align:center;font-size:11px;font-weight:800;
+  color:var(--muted);font-variant-numeric:tabular-nums;
+}
+.hook-body{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1 1 auto}
+.hook-l1{display:flex;align-items:center;gap:6px;min-width:0}
+.hook-name{
+  font-size:14px;font-weight:780;letter-spacing:-.01em;color:var(--ink);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.hook-code{flex:0 0 auto;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.hook-sc{
+  flex:0 0 auto;font-size:11px;font-weight:800;line-height:1.35;
+  color:var(--accent);background:var(--accent-soft);border:1px solid var(--accent-line);
+  border-radius:6px;padding:0 5px;font-variant-numeric:tabular-nums;white-space:nowrap;
+}
+.hook-chg{flex:0 0 auto;font-size:12px;font-weight:750;font-variant-numeric:tabular-nums;white-space:nowrap}
+.hook-chg.up{color:var(--up)}
+.hook-chg.down{color:var(--down)}
+.hook-chg.flat{color:var(--muted)}
+.hook-why{
+  font-size:12px;color:var(--muted);line-height:1.3;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.hook-go{flex:0 0 auto;font-size:15px;line-height:1;color:var(--muted);opacity:.55}
+.hook-empty{margin:8px 2px 2px;font-size:12px;color:var(--muted);line-height:1.4}
+
+@media (min-width:901px){
+  .hook{padding:9px 12px}
+  .hook-list{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .hook-item{padding:6px 14px;border-bottom:0;border-radius:8px}
+  .hook-item:first-child{padding-left:2px}
+  .hook-go{display:none}
+  .hook-item+.hook-item{border-left:1px solid var(--line-2)}
+}
+@media (max-width:520px){
+  .hook{padding:9px 11px}
+  .hook-sub{display:none}
+  .hook-link{font-size:11.5px}
+  .hook-why{font-size:11.5px}
+}
+
+/* ---------- 푸터: 투자 책임 안내만 남기고 기준·데이터 설명은 접기 ---------- */
+.foot-note{margin:0 0 2px;color:var(--ink-2);font-weight:600}
+.foot-more{text-align:left;max-width:920px;margin:8px auto 0}
+.foot-more summary{
+  cursor:pointer;list-style:none;font-size:12px;font-weight:700;color:var(--muted);
+  width:max-content;margin:0 auto;transition:color .15s;
+}
+.foot-more summary:hover{color:var(--accent)}
+.foot-more summary::-webkit-details-marker{display:none}
+.foot-more summary::after{content:"＋";margin-left:5px;font-weight:600}
+.foot-more[open] summary::after{content:"－"}
+.foot-more-body{
+  margin-top:7px;padding:10px 14px;border:1px solid var(--line);background:var(--card);
+  border-radius:12px;font-size:11.5px;line-height:1.65;color:var(--muted);
+}
+.foot-more-body p{margin:0 0 6px}
+.foot-more-body p:last-child{margin-bottom:0}
+.foot-more-body b{color:var(--ink-2)}
+.foot-more-body a{color:var(--accent);font-weight:700;text-decoration:none}
+
+/* 상세 창의 '📄 상세 페이지' 링크 — 개별 페이지가 있는 종목만 보인다 */
+.links a.page{border-color:var(--accent-line);background:var(--accent-soft);color:var(--accent)}

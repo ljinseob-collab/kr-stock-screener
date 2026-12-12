@@ -26,6 +26,18 @@
 필터: 시장(미국은 **지수: 전체 / S&P 500 / 나스닥 100**), 실적 추이, 가치 조건, 매물대 위치, 평균단가 이하, 배당주만, RSI 구간, **거래량 1.5배 이상**, **과매도 반등**, 종목명·티커·수익원 검색, 정렬(거래량 배수·RSI 상승폭 포함).
 종목을 누르면 **선택 기간 매물대 막대 차트**, **📊 최근 이력**(날짜별 종가·등락률·RSI·매물대 위치·거래량 배수·통과 조건), 3년 실적 표, 시총 vs 영업이익×10 비교, 주요 수익원(미국), 최근 공시·뉴스가 열립니다.
 
+상단 **🔥 오늘의 매수검토 TOP 3** 카드는 현재 탭에서 `내 기준 전체 통과`(없으면 `과매도 반등` → `매물대 하단 + 과매도`) 종목 중
+내 기준 매력도(매물대 위치 35 · RSI 25 · 5년 평균단가 이하 15 · 영업익×10 통과 15 · 3년 흑자 6 · 배당 4) 상위 3개를 보여 주고,
+누르면 그 종목 상세 창이 열립니다.
+
+## 종목별 페이지 (/stock/)
+
+검색 유입용 정적 페이지를 **핵심 약 360종목**(국내 코스피200 ∪ 내 기준 통과 ∪ 과매도 반등,
+미국 나스닥100 ∪ 시총 상위 40 ∪ 내 기준 통과 ∪ 과매도 반등)에 대해 만듭니다.
+각 페이지(`/stock/{CODE}/`)에는 현재가·등락률·5년 매물대·RSI·3년 실적·주요 수익원·통과 기준·FAQ(JSON-LD `FAQPage`)가 있고,
+`/?code={CODE}&market=kr|us` 로 스크리너 상세 창을 바로 열 수 있습니다. `/stock/index.html` 은 전체 색인입니다.
+`scripts/build_stock_pages.py` 가 만들고 `docs/sitemap.xml` 에 병합하며, 데이터 갱신(`update_data.py`·`update_us_data.py`) 끝에서 자동으로 다시 만들어집니다.
+
 ## 대상 종목
 
 - **국내**: 코스피(KOSPI)·코스닥(KOSDAQ) 일반 주식회사 보통주. ETF·ETN·스팩·리츠·우선주·펀드 제외.
@@ -42,6 +54,7 @@
 ├── scripts/update_data.py               # 국내 수집·계산·JSON 생성 (+ 끝에서 미국 스크립트 호출)
 ├── scripts/update_us_data.py            # 미국 수집·계산·JSON 생성
 ├── scripts/performance.py               # 📊 성과 검증: 일별 기록·조건 집계(신호 정의의 유일한 기준)
+├── scripts/build_stock_pages.py         # 종목별 페이지(/stock/…)·전체 색인·sitemap.xml 생성
 ├── scripts/backfill_performance.py      # 커밋 이력에서 과거 스냅샷 복원(1회성)
 ├── scripts/us_labels.py                 # 미국 업종·기업 ‘주요 수익원’ 한국어 사전
 └── docs/                                # GitHub Pages 루트
@@ -51,7 +64,9 @@
     ├── data/history/{kr,us}/…           # 하루치 성과 기록(영구 보관) + names.json
     ├── data/extras/{0..15}.json         # 국내 종목별 최근 공시·뉴스 (상세에서 지연 로드)
     ├── data/us_stocks.json · us_meta.json · us_failed.json   # 미국 목록·메타 (자동 커밋)
-    └── data/us_extras/{0..15}.json      # 미국 상세: 뉴스·수익원 설명·홈페이지·업종 (지연 로드)
+    ├── data/us_extras/{0..15}.json      # 미국 상세: 뉴스·수익원 설명·홈페이지·업종 (지연 로드)
+    ├── stock/{CODE}/index.html          # 종목별 페이지(자동 생성) · stock/index.html 색인
+    └── sitemap.xml                      # 홈 + 종목 색인·종목 페이지 URL
 ```
 
 ## 데이터 출처

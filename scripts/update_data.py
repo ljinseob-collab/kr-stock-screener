@@ -1668,6 +1668,22 @@ def run_us_update(args, log) -> None:
         log(f"  ! 미국 데이터 갱신 예외: {exc}")
 
 
+def make_stock_pages(log) -> None:
+    """개별 종목 SEO 페이지(/stock/{CODE}/)와 sitemap.xml 을 최신 스냅샷으로 다시 만든다.
+
+    국내·미국 데이터가 모두 저장된 뒤에 부르므로 두 시장의 페이지가 한 번에 갱신된다.
+    실패해도 스크리너 본체와 데이터 배포는 그대로 진행된다(워크플로 파일은 건드리지 않는다).
+    """
+    try:
+        import build_stock_pages as bsp
+        st = bsp.build()
+        log(f"[종목 페이지] {st['pages']}장(국내 {st['kr']} · 미국 {st['us']}) · "
+            f"사이트맵 {st['urls']}개 URL ({st['sec']:.2f}초)")
+        bsp.stage_in_ci(log=log)
+    except Exception as exc:  # noqa: BLE001 - 페이지 생성 실패가 데이터 배포를 막지 않는다
+        log(f"  ! 종목 페이지 생성 실패(스크리너는 정상): {exc}")
+
+
 def probe_last_trading_day(end: str, log) -> str:
     """end 까지 실제 마지막 거래일을 대표 종목(삼성전자·SK하이닉스)으로 확인한다.
 
@@ -2059,6 +2075,8 @@ def main() -> int:
     # 자동 갱신되게 한다. 실패해도 국내 데이터 커밋은 그대로 진행한다.
     # ------------------------------------------------------------------
     run_us_update(args, log)
+    # 개별 종목 페이지(/stock/{CODE}/)·사이트맵도 같은 실행에서 다시 만든다(국내·미국 데이터가 모두 저장된 뒤).
+    make_stock_pages(log)
     return 0
 
 

@@ -1260,6 +1260,16 @@ def main() -> int:
             log(f"  - {k}: {v}건")
         for f_ in failed[:8]:
             log(f"  · {f_['code']} {f_['name'][:24]}: {f_['reason'][:120]}")
+
+    # 개별 종목 페이지(/stock/{CODE}/)도 최신 데이터로 다시 만든다.
+    # (update_data.py 가 이 스크립트를 부를 때도 한 번 더 만들어 결과는 같다 — 중복 실행해도 무해)
+    try:
+        import build_stock_pages as bsp
+        st = bsp.build()
+        log(f"  종목 페이지 {st['pages']}장 · 사이트맵 {st['urls']}개 URL ({st['sec']:.2f}초)")
+        bsp.stage_in_ci(log=log)
+    except Exception as exc:  # noqa: BLE001 - 페이지 생성 실패가 데이터 배포를 막지 않는다
+        log(f"  ! 종목 페이지 생성 실패: {exc}")
     return 0
 
 
