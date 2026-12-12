@@ -235,10 +235,14 @@ KRX_COMMITS_API = ("https://api.github.com/repos/FinanceData/fdr_krx_data_cache/
 # KST — 이 시각 이후 커밋된 파일만 그날 KRX 확정치로 인정한다.
 #   2026-12-11 사례: 같은 파일이 16:54(마감 직후 잠정치) → 22:38(확정치)로 두 번 커밋됐는데,
 #   15:40 기준으로는 16:54 잠정치가 확정치로 통과해 삼성전자 176,700원(확정 175,900원)이 들어갔다.
-#   확정 커밋이 보통 21:56~22:38 에 올라오므로 22:00 이후 커밋만 확정치로 본다.
+#   확정 커밋이 보통 21:56~22:38 에 올라오므로 기준일(오늘 쓸 종가)은 22:00 이후 커밋만 확정치로 본다.
 #   (크론도 22:47 KST 로 옮겨 확정 커밋 뒤에 돈다. 22:00 이전 커밋이면 그날 값은
 #    잠정치를 쓰지 않고 KRX 확정치가 있는 마지막 거래일까지만 반영한다.)
 KRX_FRESH_FROM = (22, 0)
+# 지난 거래일 보정(KRX_HEAL_DAYS)용 — 그날이 이미 지났으면 마감 후(15:40~) 스냅샷이
+# 그날의 마지막 값이다. 여기서도 22:00 을 요구하면 확정 커밋이 15:40~21:56 에 올라온 날
+# (12-08 18:46·12-09 18:35·12-10 21:56)의 보정이 통째로 빠져 NXT 값이 남는다.
+KRX_PAST_FROM = (15, 40)
 KRX_HEAL_DAYS = 5           # 최근 며칠치 행을 KRX 값으로 함께 보정할지
 KRX_WAIT_DEFAULT = 0        # 당일 확정치를 기다리는 시간(초) — 워크플로에서 20분 지정
 KRX_POLL_SECONDS = 60
@@ -455,11 +459,14 @@ def _krx_date(ymd: str) -> str:
     return f"{ymd[:4]}-{ymd[4:6]}-{ymd[6:8]}"
 
 
-def krx_commit_is_final(ymd: str, commit_ts: str) -> Optional[bool]:
+def krx_commit_is_final(ymd: str, commit_ts: str,
+                        fresh_from: Tuple[int, int] = KRX_FRESH_FROM) -> Optional[bool]:
     """커밋 시각(UTC ISO8601)이 그 날짜의 KRX 확정치 커밋인지 판단한다(순수 함수·테스트용).
 
     - 그 날짜보다 뒤 날짜의 커밋 → 이미 확정된 파일이므로 True
-    - 같은 날짜 커밋 → KST 기준 KRX_FRESH_FROM(22:00) 이후일 때만 True (그 전은 잠정치)
+    - 같은 날짜 커밋 → KST 기준 fresh_from 이후일 때만 True(그 전은 잠정치)
+      · 기준일(오늘 쓸 종가)은 KRX_FRESH_FROM(22:00) — 16:54 같은 잠정치를 막는다
+      · 지난 거래일 보정은 KRX_PAST_FROM(15:40) — 마감 후 값이면 그날의 마지막 스냅샷으로 인정
     - 시각을 읽을 수 없으면 None(판단 불가)
     """
     try:
@@ -472,18 +479,20 @@ def krx_commit_is_final(ymd: str, commit_ts: str) -> Optional[bool]:
     except ValueError:
         return None
     return (kst.date() > day) or (
-        kst.date() == day and (kst.hour, kst.minute) >= KRX_FRESH_FROM)
+        kst.date() == day and (kst.hour, kst.minute) >= tuple(fresh_from))
 
 
-def krx_file_is_final(ymd: str) -> Optional[bool]:
+def krx_file_is_final(ymd: str,
+                      fresh_from: Tuple[int, int] = KRX_FRESH_FROM) -> Optional[bool]:
     """그 날짜 KRX 전종목 파일이 '마감 뒤 확정치'로 갱신됐는지 커밋 시각으로 판단한다.
 
     캐시 파일은 마감 전에 전일 값으로 먼저 생기고, KRX 가 당일 확정치를 공개하면
     같은 파일이 다시 커밋된다. 그 두 경우를 구분해야 전일·잠정치를 당일 종가로 쓰지 않는다.
     True/False 는 판단 결과, None 은 판단 불가(API 한도·네트워크).
     """
-    if ymd in _KRX_FINAL_CACHE:
-        return _KRX_FINAL_CACHE[ymd]
+    key = f"{ymd}@{fresh_from[0]:02d}{fresh_from[1]:02d}"
+    if key in _KRX_FINAL_CACHE:
+        return _KRX_FINAL_CACHE[key]
     verdict: Optional[bool] = None
     try:
         r = http_get(KRX_COMMITS_API.format(date=_krx_date(ymd)),
@@ -493,16 +502,17 @@ def krx_file_is_final(ymd: str) -> Optional[bool]:
             if isinstance(arr, list) and arr:
                 # per_page=1 이므로 arr[0] 이 가장 최근 커밋이다.
                 ts = str(arr[0].get("commit", {}).get("committer", {}).get("date") or "")
-                verdict = krx_commit_is_final(ymd, ts)   # None = 커밋 시각 판단 불가
+                verdict = krx_commit_is_final(ymd, ts, fresh_from)   # None = 커밋 시각 판단 불가
             else:
                 verdict = False      # 커밋 이력 없음 = 아직 그 날짜 파일 없음
     except Exception:  # noqa: BLE001 - 판단 불가로 두고 파일 내용을 믿는다
         verdict = None
-    _KRX_FINAL_CACHE[ymd] = verdict
+    _KRX_FINAL_CACHE[key] = verdict
     return verdict
 
 
-def fetch_krx_daily(ymd: str, log) -> Optional[Dict[str, tuple]]:
+def fetch_krx_daily(ymd: str, log,
+                    fresh_from: Tuple[int, int] = KRX_FRESH_FROM) -> Optional[Dict[str, tuple]]:
     """KRX 정규장 전종목 종가·거래량(그 날짜 확정치) 한 파일을 받아 {code: (종가, 거래량)} 로.
 
     소스: FinanceData/fdr_krx_data_cache 의 data/listing/krx/{YYYY-MM-DD}.csv
@@ -519,7 +529,7 @@ def fetch_krx_daily(ymd: str, log) -> Optional[Dict[str, tuple]]:
         return None
     if r.status_code != 200 or len(r.content) < 1000:
         return None                       # 아직 그 날짜 파일이 없음
-    fin = krx_file_is_final(ymd)
+    fin = krx_file_is_final(ymd, fresh_from)
     if fin is False:
         log(f"  KRX 정규장 시세({ymd}) 파일이 아직 마감 전(전일) 값 — 확정치를 기다립니다")
         return None
@@ -567,7 +577,9 @@ def load_krx_overrides(end: str, log, wait_seconds: int = KRX_WAIT_DEFAULT,
         for ymd in days:
             if ymd in out:
                 continue
-            rows = fetch_krx_daily(ymd, log)
+            # 기준일(end)은 22:00 이후 커밋만 확정치, 지난 거래일 보정은 마감 후(15:40~) 값.
+            rows = fetch_krx_daily(ymd, log,
+                                   KRX_FRESH_FROM if ymd == end else KRX_PAST_FROM)
             if rows:
                 out[ymd] = rows
         if end in out or time.time() >= deadline:
