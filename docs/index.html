@@ -59,6 +59,8 @@
     <button class="preset" data-preset="bottom">매물대 하단 + 과매도(RSI≤35) <span class="pill" id="cnt-bottom">–</span></button>
     <button class="preset" data-preset="mine">내 기준 전체 통과 <span class="pill" id="cnt-mine">–</span></button>
     <button class="preset" data-preset="bounce">과매도 반등(RSI↗) <span class="pill" id="cnt-bounce">–</span></button>
+    <button class="preset" data-preset="cameron">🎯 RSI 쌍바닥 <span class="pill" id="cnt-cameron">–</span></button>
+    <button class="preset" data-preset="divmacd">📈 다이버전스+MACD <span class="pill" id="cnt-divmacd">–</span></button>
     <button class="preset preset-us" data-preset="value">저평가 흑자주 <span class="pill" id="cnt-value">–</span></button>
   </section>
 
@@ -184,6 +186,22 @@
         <span class="check-wrap">
           <input type="checkbox" id="f-bounce">
           <span>과매도 반등 (RSI≤35 · ↗)</span>
+        </span>
+      </label>
+
+      <label class="field check">
+        <span>카메론</span>
+        <span class="check-wrap">
+          <input type="checkbox" id="f-cameron">
+          <span>RSI 쌍바닥 (확정·예비)</span>
+        </span>
+      </label>
+
+      <label class="field check">
+        <span>카메론</span>
+        <span class="check-wrap">
+          <input type="checkbox" id="f-divmacd">
+          <span>다이버전스 + MACD 골든크로스</span>
         </span>
       </label>
 
@@ -345,6 +363,8 @@
           <dd>선택 기간 일별 종가의 <b>거래량 가중평균</b>입니다. 현재가가 이보다 낮으면 그 기간 동안 산 사람들의 평균 매입 단가보다 싼 셈입니다.</dd>
           <dt>RSI(14)</dt>
           <dd>일별 종가 기준 와일더 방식 RSI(14)입니다. 30 이하는 과매도(매수 관심), 70 이상은 과매수(매도 관심) 구간으로 흔히 봅니다.</dd>
+          <dt>로스 카메론 RSI 쌍바닥 · 쌍봉</dt>
+          <dd>볼린저 밴드(<b>20일, 2σ</b>)와 RSI(14), 캔들 모양으로 타점을 잡습니다. <b>🎯 쌍바닥 확정</b> = 최근 20거래일 안 RSI≤30·밴드 하단 이탈 → 상승 장악형 양봉 → 밴드 안쪽 두 번째 바닥 → 최근 3거래일 안 양봉 마감, <b>👀 쌍바닥 예비</b> = 장악형 양봉까지만 나온 상태, <b>⚠️ 쌍봉</b> = RSI≥70 밴드 상단 돌파 → 하락 장악형 음봉 → 두 번째 고점, <b>📈 다이버전스</b> = 주가 저점은 내려가고 RSI 저점은 올라가는 다이버전스 + MACD(12,26,9) 골든크로스 + 상승 장악형. 상세 화면의 <b>타점 박스</b>에 진입가(현재 종가)·손절가(상승 장악형 양봉의 저점)·목표가(<b>손익비 1:2</b>)를 보여줍니다.</dd>
           <dt>영업이익 × 10 &gt; 시가총액</dt>
           <dd>최근 사업연도 영업이익의 10배가 시가총액보다 크면, 시가총액이 영업이익의 10배 미만(배수 10배 미만)이라는 뜻입니다. 영업이익이 적자면 배수를 계산하지 않습니다.</dd>
           <dt>실적 4색 (영업이익·순이익)</dt>
@@ -392,6 +412,8 @@
           <dd>현재가 이하 가격대에 쌓인 거래량 비율(누적 백분위)로 <b>🟢 바닥권(30% 이하) · 🟡 중간 · 🔴 상단(70% 초과)</b>을 표시합니다. 평균단가는 선택 기간 일별 종가의 거래량 가중평균(VWAP)입니다.</dd>
           <dt>RSI(14)</dt>
           <dd>일별 종가 기준 와일더 방식 RSI(14)입니다. 30 이하는 과매도, 70 이상은 과매수로 흔히 봅니다.</dd>
+          <dt>로스 카메론 RSI 쌍바닥 · 쌍봉</dt>
+          <dd>국내 탭과 같은 규칙입니다 — 볼린저 밴드(<b>20일, 2σ</b>)·RSI(14)·캔들 모양으로 <b>🎯 쌍바닥 확정 · 👀 쌍바닥 예비 · ⚠️ 쌍봉 · 📈 다이버전스</b>를 잡고, 상세 화면 <b>타점 박스</b>에 진입가·손절가·목표가(<b>손익비 1:2</b>)를 보여줍니다. 시가·고가·저가는 수정주가와 같은 비율로 맞춰 씁니다.</dd>
           <dt>3년 실적 · 4색 뱃지</dt>
           <dd>Yahoo Finance 의 최근 3개 사업연도 <b>영업이익·순이익</b>(확정치)으로 <b>🟢 3년 흑자 · 🔵 흑자전환 · 🟡 최근 적자 · 🔴 계속 적자</b>를 냅니다. 은행처럼 영업이익을 따로 공시하지 않는 기업은 ‘–’로 표시됩니다.</dd>
           <dt>영업이익 × 10 &gt; 시가총액</dt>
@@ -436,7 +458,7 @@
       </div>
     </details>
     <nav class="foot-nav" aria-label="사이트 안내">
-      <a href="/stock/" title="종목별 분석 페이지 전체 보기">종목 전체 색인<!-- stock-idx:start --> <b>363</b>종목<!-- stock-idx:end --></a>
+      <a href="/stock/" title="종목별 분석 페이지 전체 보기">종목 전체 색인<!-- stock-idx:start --> <b>391</b>종목<!-- stock-idx:end --></a>
       <a href="https://mohading.com/">모하딩 홈</a>
       <a href="https://mohading.com/stock-guide.html">주식 가이드</a>
       <a href="https://alpha.mohading.com/">알파코인 스크리너</a>
@@ -475,6 +497,6 @@
   </aside>
 </div>
 
-<script src="app.js?v=20261212a"></script>
+<script src="app.js?v=20261216a"></script>
 </body>
 </html>

@@ -47,6 +47,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
+import cameron
 import market_guard
 
 # 미국장 확정 거래일 필터의 상한(YYYYMMDD). main()에서 채운다.
@@ -365,6 +366,9 @@ def fetch_chart(sym: str) -> Dict[str, Any]:
     adj = ((r.get("indicators") or {}).get("adjclose") or [{}])[0].get("adjclose")
     closes = q.get("close") or []
     vols = q.get("volume") or []
+    opens = q.get("open") or []
+    highs = q.get("high") or []
+    lows = q.get("low") or []
     rows: List[List[Any]] = []
     for i, t in enumerate(ts):
         c = (adj[i] if adj and i < len(adj) and adj[i] is not None else
@@ -372,8 +376,17 @@ def fetch_chart(sym: str) -> Dict[str, Any]:
         v = vols[i] if i < len(vols) else None
         if c is None or c <= 0:
             continue
+        # 시가·고가·저가도 종가와 같은 수정 계수로 맞춘다(수정주가와 섞이면 캔들 모양이 왜곡된다).
+        raw_c = closes[i] if i < len(closes) and closes[i] else None
+        f = (c / raw_c) if raw_c else 1.0
+        o = opens[i] if i < len(opens) and opens[i] else None
+        h = highs[i] if i < len(highs) and highs[i] else None
+        lo_ = lows[i] if i < len(lows) and lows[i] else None
+        o = (o * f) if o else float(c)          # 시가가 없으면 종가(몸통 없음)
+        h = max((h * f) if h else float(c), o, float(c))
+        lo_ = min((lo_ * f) if lo_ else float(c), o, float(c))
         dt = datetime.fromtimestamp(t, tz=timezone.utc).strftime("%Y%m%d")
-        rows.append([dt, float(c), float(v or 0)])
+        rows.append([dt, float(c), float(v or 0), float(o), float(h), float(lo_)])
     # 방어: 장중 미완성 봉(확정 거래일 이후)을 잘라낸다.
     if MAX_BAR_DATE:
         rows = market_guard.filter_rows(rows, MAX_BAR_DATE)
@@ -797,6 +810,11 @@ def build_stock(u: Dict[str, Any], want_news: bool = True) -> Dict[str, Any]:
     if vr is not None:
         data["volRatio20"] = vr
 
+    # 로스 카메론 RSI 쌍바닥·쌍봉·다이버전스 (미국은 소수 2자리)
+    cam = cameron.analyse(rows, rsi_series(closes), decimals=2)
+    if cam:
+        data["cameron"] = cam
+
     vps = vp_periods(rows, price)
     if vps:
         data["vp"] = vps
@@ -1175,6 +1193,7 @@ def main() -> int:
             "RSI(14)는 일별 종가 기준 와일더 방식입니다.",
             "rsiDelta·rsiDir은 RSI(14)의 전일 대비 변화량과 방향(up/down/flat)입니다. RSI≤35이면서 rsiDir이 up이면 과매도 반등으로 봅니다.",
             "volRatio20은 당일 거래량을 직전 20거래일 평균 거래량으로 나눈 배수입니다.",
+            "cameron 필드는 로스 카메론 RSI 쌍바닥·쌍봉·다이버전스 신호가 있는 종목에만 넣습니다 — db(쌍바닥 confirmed 확정·setup 예비), dt(쌍봉 과열), dm(저점 다이버전스+MACD 골든크로스), e·sl·t2(매수 신호의 진입가·손절가·목표가, 손익버 1:2).",
             "영업이익·순이익은 Yahoo Finance 연간 확정 실적(최근 3개 사업연도)이며 단위는 달러(USD)입니다.",
             "배당수익률은 최근 1년간 지급된 주당배당금 합계를 현재가로 나눈 값입니다.",
             "시가총액은 Yahoo Finance 기준(USD)입니다.",

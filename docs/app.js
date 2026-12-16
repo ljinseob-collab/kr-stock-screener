@@ -32,7 +32,7 @@ const state = {
   filters: {
     market: 'all', profit: 'all', value: false, cum: 'all',
     vwap: false, rsiMin: null, rsiMax: null, div: false, divMin: 0, q: '', sort: 'mc',
-    bounce: false, vol: false
+    bounce: false, vol: false, cameron: false, divmacd: false
   },
   preset: 'all',
   period: 5,      // 매물대 기준 기간(년): 1~5
@@ -139,6 +139,25 @@ const gapCls = v => (v === null || v === undefined) ? '' : (v <= 0 ? 'good' : 'h
 const rsiDirOf = s => (s && (s.rsiDir === 'up' || s.rsiDir === 'down' || s.rsiDir === 'flat')) ? s.rsiDir : null;
 const isBounce = s => !!s && typeof s.rsi === 'number' && s.rsi > 0 && s.rsi <= 35 && rsiDirOf(s) === 'up';
 const hasVolSurge = s => !!s && typeof s.volRatio20 === 'number' && s.volRatio20 >= 1.5;
+
+/* ---------------- 로스 카메론 지표 (cameron 필드) ----------------
+   서버가 신호가 있는 종목에만 넣는다: db(쌍바닥 confirmed/setup) · dt(쌍봉)
+   · dm(다이버전스+MACD) · e/sl/t2(진입·손절·목표가, 손익비 1:2) */
+const camOf = s => (s && s.cameron) || null;
+const isDoubleBottom = s => { const c = camOf(s); return !!c && (c.db === 'confirmed' || c.db === 'setup'); };
+const isDivMacd = s => { const c = camOf(s); return !!c && !!c.dm; };
+
+function camBadges(s, lg) {
+  const c = camOf(s);
+  if (!c) return '';
+  const out = [];
+  if (c.db === 'confirmed') out.push(['🎯 쌍바닥 확정', 'db-c', 'RSI 과매도 이탈 → 상승 장악형 → 볼린저 내부 두 번째 바닥 → 양봉 마감']);
+  else if (c.db === 'setup') out.push(['👀 쌍바닥 예비', 'db-s', 'RSI 과매도 이탈 뒤 상승 장악형 양봉만 나온 상태(두 번째 바닥 대기)']);
+  if (c.dt) out.push(['⚠️ 쌍봉 과열', 'dt', 'RSI 과열 돌파 → 하락 장악형 음봉 → 볼린저 내부 두 번째 고점']);
+  if (c.dm) out.push(['📈 다이버전스', 'dm', '주가 저점은 내려가고 RSI 저점은 올라가는 다이버전스 + MACD 골든크로스 + 상승 장악형']);
+  return out.map(([txt, k, tip]) =>
+    `<span class="pat-badge ${k}${lg ? ' lg' : ''}" title="${tip}">${txt}</span>`).join('');
+}
 
 function rsiArrow(s, big) {
   const d = rsiDirOf(s);
@@ -319,6 +338,8 @@ function initMeta() {
     bottom: state.all.filter(s => (cumOf(s) ?? 100) <= 30 && s.rsi > 0 && s.rsi <= 35).length,
     mine: state.all.filter(isMine).length,
     bounce: state.all.filter(isBounce).length,
+    cameron: state.all.filter(isDoubleBottom).length,
+    divmacd: state.all.filter(isDivMacd).length,
     value: state.all.filter(s => { const op = finState(s, 1); return op && op.key === 'green' && s.pass === 1; }).length
   };
   const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = nf.format(v); };
@@ -326,6 +347,8 @@ function initMeta() {
   set('cnt-bottom', cnt.bottom);
   set('cnt-mine', cnt.mine);
   set('cnt-bounce', cnt.bounce);
+  set('cnt-cameron', cnt.cameron);
+  set('cnt-divmacd', cnt.divmacd);
   set('cnt-value', cnt.value);
   updateWatchCount();
 }
@@ -435,6 +458,8 @@ function filterRows() {
       || (s.revShort || '').toLowerCase().includes(q))) return false;
     if (f.bounce && !isBounce(s)) return false;
     if (f.vol && !hasVolSurge(s)) return false;
+    if (f.cameron && !isDoubleBottom(s)) return false;
+    if (f.divmacd && !isDivMacd(s)) return false;
     if (f.div && !(s.dps > 0)) return false;
     if (f.divMin > 0 && !((s.dy ?? 0) >= f.divMin)) return false;
     if (state.watchOnly && !state.watch.has(s.c)) return false;
@@ -587,11 +612,14 @@ function rowHtml(s) {
   const codeLine = isUS()
     ? `<span class="code-line"><span class="scode">${s.c}</span><span class="mkt ${s.x === 'NYSE' ? 'NY' : 'US'}">${esc(s.x || 'US')}</span>${idxBadges(s)}${short}${stale}</span>`
     : `<span class="code-line"><span class="scode">${s.c}</span><span class="mkt ${s.m}">${mktName(s.m)}</span>${idxBadges(s)}${short}${stale}</span>`;
+  const pat = camBadges(s);
+  const patLine = pat ? `<span class="pat-line">${pat}</span>` : '';
 
   return `<div class="row" data-code="${s.c}" role="row" tabindex="0">
     <div class="cell star">${starBtn(s.c)}</div>
     <div class="cell name">
       <div class="name-line"><span class="stock-name" title="${esc(s.n)}">${esc(s.n)}</span>${codeLine}</div>
+      ${patLine}
       ${rev}
     </div>
     <div class="cell num price-cell" data-label="현재가"><span class="price">${fmtPrice(s.p)}</span>${chgHtml}</div>
@@ -939,6 +967,34 @@ function closeDetail() {
   document.body.style.overflow = '';
 }
 
+/* 로스 카메론 타점 박스 — 매수 신호면 진입가 / 손절가 / 목표가(1:2)를 한 줄로 */
+function camBoxHtml(s) {
+  const c = camOf(s);
+  if (!c) return '';
+  const hasPlan = (typeof c.e === 'number' && typeof c.sl === 'number' && typeof c.t2 === 'number');
+  const fmtP = v => (isUS() ? '$' + nfUSD.format(v) : nf.format(Math.round(v)) + '원');
+  const rel = v => (typeof v === 'number' && c.e) ? (v / c.e - 1) * 100 : null;
+  const why = c.db === 'confirmed' ? 'RSI 쌍바닥 확정'
+    : (c.db === 'setup' ? 'RSI 쌍바닥 예비' : (c.dm ? '저점 다이버전스 + MACD' : 'RSI 쌍봉 과열'));
+  const risk = hasPlan && c.e ? (c.e - c.sl) / c.e * 100 : 0;
+  const stale = risk > 12;
+  const grid = hasPlan ? `
+    <div class="cam-grid">
+      <div class="cam-cell"><span class="k">진입가</span><b>${fmtP(c.e)}</b><span class="sub">현재 종가</span></div>
+      <div class="cam-cell sl"><span class="k">손절가</span><b>${fmtP(c.sl)}</b><span class="sub">${fmtPct(rel(c.sl))}</span></div>
+      <div class="cam-cell tp"><span class="k">목표가 1:2</span><b>${fmtP(c.t2)}</b><span class="sub">${fmtPct(rel(c.t2))}</span></div>
+    </div>
+    <p class="cam-note">손절가는 상승 장악형 양봉의 저점(신호 무효화 가격), 목표가는 손익비 1:2입니다.` +
+    (stale ? ` <b>이미 반등이 진행돼 손절폭이 ${risk.toFixed(0)}%로 벌어졌습니다 — 신호가 늦은 편입니다.</b>` : '') +
+    `</p>`
+    : `<p class="cam-note">지금은 매수 타점이 아니라 <b>과열 경고</b>입니다 — 분할 매도 구간으로 봅니다.</p>`;
+  return `<div class="section-title">🎯 로스 카메론 타점 <span class="hint">${why}</span></div>
+    <div class="cam-box ${hasPlan ? 'buy' : 'warn'}">
+      <div class="cam-head">${camBadges(s, true)}</div>
+      ${grid}
+    </div>`;
+}
+
 function detailHtml(s) {
   const vp = vpOf(s) || {};
   const pg = pocGap(s), vg = vwapGap(s);
@@ -1038,7 +1094,7 @@ function detailHtml(s) {
     <div class="rlist" id="d-news"><p class="muted rload">불러오는 중…</p></div>`;
   const links = isUS() ? usLinks(s) : krLinks(s);
 
-  return `${stats}${revBlock}${chart}
+  return `${stats}${camBoxHtml(s)}${revBlock}${chart}
     <div class="section-title">3년 실적 <span class="hint">${finHint}</span></div>
     <div class="fin-detail"><span class="fin-k">영업이익</span>${finBadge(opSt, '', '영업이익', 'lg')}<span class="fin-k">순이익</span>${finBadge(niSt, '', '당기순이익', 'lg')}</div>
     ${finTable}
@@ -1196,6 +1252,11 @@ function updatePeriodLabels() {
 }
 
 /* ---------------- 이벤트 ---------------- */
+function isChecked(id) {
+  const el = document.getElementById(id);
+  return !!(el && el.checked);
+}
+
 function readFilters() {
   const f = state.filters;
   f.market = document.getElementById('f-market').value;
@@ -1206,6 +1267,8 @@ function readFilters() {
   f.div = document.getElementById('f-div').checked;
   f.bounce = document.getElementById('f-bounce').checked;
   f.vol = document.getElementById('f-vol').checked;
+  f.cameron = isChecked('f-cameron');
+  f.divmacd = isChecked('f-divmacd');
   f.q = document.getElementById('f-q').value;
   f.sort = document.getElementById('f-sort').value;
   f.divMin = Number(document.getElementById('f-divmin').value) || 0;
@@ -1237,6 +1300,8 @@ function activeFilterCount() {
   if (f.rsiMin !== null || f.rsiMax !== null) n++;   // 배당률 조건은 '상세 조건' 안에 있다
   if (f.bounce) n++;
   if (f.vol) n++;
+  if (f.cameron) n++;
+  if (f.divmacd) n++;
   if (f.q.trim()) n++;
   return n;
 }
@@ -1261,24 +1326,42 @@ function applyPreset(p, doRender = true) {
     set('f-q', '');
     set('f-rsi-min', ''); set('f-rsi-max', '');
     check('f-bounce', false); check('f-vol', false);
+    check('f-cameron', false); check('f-divmacd', false);
+  } else if (p === 'cameron') {
+    /* 🎯 RSI 쌍바닥 — 확정 + 예비 */
+    set('f-market', 'all'); set('f-profit', 'all'); check('f-value', false);
+    set('f-cum', 'all'); check('f-vwap', false); check('f-div', false); set('f-divmin', '0');
+    set('f-q', ''); set('f-rsi-min', ''); set('f-rsi-max', '');
+    check('f-bounce', false); check('f-vol', false);
+    check('f-cameron', true); check('f-divmacd', false);
+  } else if (p === 'divmacd') {
+    /* 📈 다이버전스 + MACD 골든크로스 */
+    set('f-market', 'all'); set('f-profit', 'all'); check('f-value', false);
+    set('f-cum', 'all'); check('f-vwap', false); check('f-div', false); set('f-divmin', '0');
+    set('f-q', ''); set('f-rsi-min', ''); set('f-rsi-max', '');
+    check('f-bounce', false); check('f-vol', false);
+    check('f-cameron', false); check('f-divmacd', true);
   } else if (p === 'bounce') {
     /* 과매도 반등: RSI≤35 이면서 전일 대비 상승 전환 */
     set('f-market', 'all'); set('f-profit', 'all'); check('f-value', false);
     set('f-cum', 'all'); check('f-vwap', false); check('f-div', false); set('f-divmin', '0');
     set('f-q', ''); set('f-rsi-min', ''); set('f-rsi-max', '');
     check('f-bounce', true); check('f-vol', false);
+    check('f-cameron', false); check('f-divmacd', false);
   } else if (p === 'bottom') {
     set('f-market', 'all'); set('f-profit', 'all'); check('f-value', false);
     set('f-cum', 'low'); check('f-vwap', false); check('f-div', false); set('f-divmin', '0');
     set('f-q', '');
     set('f-rsi-min', ''); set('f-rsi-max', '35');
     check('f-bounce', false); check('f-vol', false);
+    check('f-cameron', false); check('f-divmacd', false);
   } else if (p === 'mine') {
     set('f-market', 'all'); set('f-profit', 'op3'); check('f-value', true);
     set('f-cum', 'low'); check('f-vwap', true); check('f-div', false); set('f-divmin', '0');
     set('f-q', '');
     set('f-rsi-min', ''); set('f-rsi-max', '35');
     check('f-bounce', false); check('f-vol', false);
+    check('f-cameron', false); check('f-divmacd', false);
   } else if (p === 'value') {
     /* 저평가 흑자주: 3년 연속 흑자 + 영업이익×10 > 시가총액 */
     set('f-market', 'all'); set('f-profit', 'op3'); check('f-value', true);
@@ -1286,6 +1369,7 @@ function applyPreset(p, doRender = true) {
     set('f-q', '');
     set('f-rsi-min', ''); set('f-rsi-max', '');
     check('f-bounce', false); check('f-vol', false);
+    check('f-cameron', false); check('f-divmacd', false);
   }
   setWatchOnly(false);
   setPreset(p);
@@ -1333,7 +1417,7 @@ function bindEvents() {
   document.querySelectorAll('.preset').forEach(btn =>
     btn.addEventListener('click', () => applyPreset(btn.dataset.preset)));
 
-  ['f-bounce', 'f-vol'].forEach(id =>
+  ['f-bounce', 'f-vol', 'f-cameron', 'f-divmacd'].forEach(id =>
     document.getElementById(id).addEventListener('change', () => { setPreset(''); readFilters(); filterRows(); }));
 
   ['f-market', 'f-profit', 'f-cum', 'f-sort', 'f-divmin'].forEach(id =>

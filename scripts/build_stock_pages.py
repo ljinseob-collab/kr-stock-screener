@@ -220,6 +220,15 @@ def signals(s, market) -> list[str]:
         out.append("매물대 하단(누적 30% 이하)")
     if 0 < num(s.get("rsi")) <= 30:
         out.append("RSI 30 이하")
+    cam = s.get("cameron") or {}
+    if cam.get("db") == "confirmed":
+        out.append("🎯 RSI 쌍바닥 확정")
+    elif cam.get("db") == "setup":
+        out.append("👀 RSI 쌍바닥 예비")
+    if cam.get("dt"):
+        out.append("⚠️ RSI 쌍봉 과열")
+    if cam.get("dm"):
+        out.append("📈 다이버전스+MACD")
     v = vp5(s)
     if v.get("vwap") and num(s.get("p")) <= num(v["vwap"]):
         out.append("5년 평균단가 이하")

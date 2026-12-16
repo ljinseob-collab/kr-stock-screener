@@ -43,6 +43,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
+import cameron
 import market_guard
 
 # ----------------------------------------------------------------------------
@@ -409,6 +410,10 @@ def parse_sise_json(text: str) -> List[List[Any]]:
 
     응답은 헤더 줄(['날짜', ...])과 빈 줄/탭이 섞인 비표준 JSON 이라
     '["' 로 시작하는 줄만 골라 한 줄씩 파싱한다.
+
+    봉 형식: [날짜, 종가, 거래량, 시가, 고가, 저가]
+      — 매물대·RSI·평균단가는 앞 세 칸(종가·거래량)만 쓴다. 시가·고가·저가는
+        로스 카메론 장악형(Engulfing) 판정에 쓴다(cameron.py).
     """
     out: List[List[Any]] = []
     for line in text.splitlines():
@@ -430,8 +435,25 @@ def parse_sise_json(text: str) -> List[List[Any]]:
             continue
         if close <= 0:
             continue
-        out.append([row[0], close, volume])
+        out.append([row[0], close, volume] + _ohlc_cells(row, close))
     return out
+
+
+def _ohlc_cells(row: List[Any], close: float) -> List[float]:
+    """네이버 일별 행 [날짜, 시가, 고가, 저가, 종가, 거래량] 에서 시가·고가·저가.
+
+    값이 비어 있으면 종가로 대신 채워 캔들 몸통이 0이 되게 한다(장악형 신호 없음).
+    """
+    def pick(idx: int, fallback: float) -> float:
+        try:
+            v = float(row[idx])
+            return v if v > 0 else fallback
+        except (TypeError, ValueError, IndexError):
+            return fallback
+    o = pick(1, close)
+    h = max(pick(2, close), o, close)
+    lo = min(pick(3, close), o, close)
+    return [o, h, lo]
 
 
 def fetch_daily(code: str, start: str, end: str) -> List[List[Any]]:
@@ -603,8 +625,10 @@ def load_krx_overrides(end: str, log, wait_seconds: int = KRX_WAIT_DEFAULT,
 def apply_krx_close(code: str, rows: List[List[Any]]) -> None:
     """당일(또는 최근일) 행의 종가·거래량을 KRX 정규장 확정치로 덮어쓴다.
 
-    rows 는 [날짜, 종가, 거래량] 목록이다. 덮어쓰기 뒤 매물대·RSI·평균단가·등락률이
-    모두 KRX 정규장 종가 기준으로 계산된다.
+    rows 는 [날짜, 종가, 거래량, 시가, 고가, 저가] 목록이다. 덮어쓰기 뒤 매물대·RSI·
+    평균단가·등락률이 모두 KRX 정규장 종가 기준으로 계산된다.
+    시가·고가·저가가 함께 있으면 종가와 같은 비율로 맞춰 캔들 모양이 NXT 가격과
+    섞이지 않게 한다(장악형 판정용 — 매물대·RSI 계산에는 쓰지 않는다).
     """
     if not KRX_OVERRIDE:
         return
@@ -614,9 +638,16 @@ def apply_krx_close(code: str, rows: List[List[Any]]) -> None:
             continue
         hit = per_day.get(code)
         if hit and hit[0] > 0:
-            r[1] = hit[0]
+            old_close = float(r[1])
+            new_close = float(hit[0])
+            r[1] = new_close
             if hit[1] > 0:
                 r[2] = hit[1]
+            if old_close > 0 and new_close != old_close and len(r) >= 6:
+                f = new_close / old_close
+                for k in (3, 4, 5):
+                    if r[k]:
+                        r[k] = float(r[k]) * f
 
 
 # ----------------------------------------------------------------------------
@@ -1581,6 +1612,12 @@ def build_stock(row: Dict[str, Any], start: str, end: str,
     if vr is not None:
         data["volRatio20"] = vr
 
+    # 로스 카메론 RSI 쌍바닥·쌍봉·다이버전스 — 신호가 있는 종목만 콤팩트하게 넣는다
+    # (cameron 필드: db·dt·dm·e·sl·t2, 자세한 규칙은 scripts/cameron.py 참고)
+    cam = cameron.analyse(rows, rsi_series(closes), decimals=0)
+    if cam:
+        data["cameron"] = cam
+
     if vps:
         data["vp"] = vps                      # {"1": {...}, ..., "5": {...}}
         base = vps.get(str(YEARS)) or vps[max(vps, key=int)]
@@ -1975,6 +2012,7 @@ def main() -> int:
                 "RSI(14)는 일별 종가 기준 와일더 방식입니다.",
                 "rsiDelta·rsiDir은 RSI(14)의 전일 대비 변화량과 방향(up/down/flat)입니다. RSI≤35이면서 rsiDir이 up이면 과매도 반등으로 봅니다.",
                 "volRatio20은 당일 거래량을 직전 20거래일 평균 거래량으로 나눈 배수입니다(2.1 = 20일 평균의 2.1배).",
+                "cameron 필드는 로스 카메론 RSI 쌍바닥·쌍봉·다이버전스 신호가 있는 종목에만 넣습니다 — db(쌍바닥 confirmed 확정·setup 예비), dt(쌍봉 과열), dm(저점 다이버전스+MACD 골든크로스), e·sl·t2(매수 신호의 진입가·손절가·목표가, 손익비 1:2).",
                 "영업이익·순이익은 네이버 금융 연간 확정 실적(최근 3개 사업연도)입니다.",
                 "배당은 최근 확정 사업연도 주당배당금(dps)과 그 배당금을 현재가로 나눈 배당수익률(dy)입니다.",
                 "등락률(chg)은 일별 종가의 최근 두 거래일(전일 종가 대비) 기준이며, 코스피200(k200)은 네이버 금융 코스피200 구성종목 기준입니다.",
