@@ -173,6 +173,18 @@ class DoubleBottomTest(unittest.TestCase):
         bb = C.bollinger(closes)
         self.assertIsNone(C.detect_double_bottom(rows, rsi, bb))
 
+    def test_invalidated_when_price_falls_below_engulf_low(self):
+        # 확정 신호 뒤 가격이 장악형 양봉 저점 아래로 넘어지면(반등 실패) 신호를 버린다.
+        rows, closes = double_bottom_series()
+        res = C.detect_double_bottom(rows, rsi_wilder(closes), C.bollinger(closes))
+        self.assertIsNotNone(res)
+        low_e = C._low_of(rows[res["engulf"]])
+        for k in range(2):                       # 무효화 봉 두 개 추가(마지막은 양봉)
+            rows = rows + [bar(low_e * 0.97, open_=low_e * 0.95)]
+        closes = [r[1] for r in rows]
+        self.assertLess(closes[-1], low_e)
+        self.assertIsNone(C.detect_double_bottom(rows, rsi_wilder(closes), C.bollinger(closes)))
+
     def test_short_series_is_none(self):
         rows = rows_from([100.0] * 10)
         self.assertIsNone(C.detect_double_bottom(rows, [50.0] * 10, [None] * 10))

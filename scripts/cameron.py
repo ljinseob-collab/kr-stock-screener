@@ -26,7 +26,9 @@
                   ③ ② 뒤에 볼린저 하단 안쪽(종가 ≥ 하단)에서 다시 눌린 두 번째 바닥
                      — 저점은 첫 바닥보다 2% 넘게 낮지 않을 것(이중 바닥)
                   ④ ③ 뒤 최근 3거래일 안에 양봉 마감
-    쌍바닥 예비 : ①·② 만 있고(①이 최근 10거래일 안) ③·④ 는 아직
+                     (단, 현재가가 ②의 장악형 양봉 저점 아래로 내려왔으면 패턴 무효로 보고 버린다)
+    쌍바닥 예비 : ①·② 만 있고(①이 최근 10거래일 안) ③·④ 는 아직 — 마찬가지로 현재가가
+                  장악형 양봉 저점 아래면 버린다
     쌍봉(과열)  : 최근 20거래일 안 ① RSI≥70 이면서 종가가 볼린저 상단 위로 돌파
                   → ② 하락 장악형 음봉 → ③ 볼린저 상단 안쪽에서 만든 두 번째 고점
                      (고점은 첫 고점보다 2% 넘게 높지 않을 것)
@@ -256,11 +258,12 @@ def detect_double_bottom(rows: Sequence[Sequence[Any]], rsi: Sequence[Optional[f
 
         if b2 is not None:
             recent_bull = any(is_bull(rows[k]) for k in range(max(b2 + 1, n - RECENT_BULL), n))
-            if recent_bull:
+            # 현재가가 장악형 양봉 저점 아래면 패턴 무효(반등 실패) — 신호로 쓰지 않는다.
+            if recent_bull and float(rows[-1][1]) > _low_of(rows[e]):
                 return {"state": "confirmed", "b1": b1, "engulf": e, "b2": b2}
             continue
 
-        if b1 >= n - SETUP_WINDOW:                   # 1차 출현만 있는 예비 신호
+        if b1 >= n - SETUP_WINDOW and float(rows[-1][1]) > _low_of(rows[e]):
             return {"state": "setup", "b1": b1, "engulf": e}
     return None
 
@@ -352,6 +355,8 @@ def detect_divergence(rows: Sequence[Sequence[Any]], rsi: Sequence[Optional[floa
             engulf = j
             break
     if engulf is None:
+        return None
+    if float(rows[-1][1]) <= _low_of(rows[engulf]):      # 반등 실패(무효화)는 버린다
         return None
 
     # ③ 두 저점: 주가 저점은 낮아지고 RSI 저점은 높아진다
