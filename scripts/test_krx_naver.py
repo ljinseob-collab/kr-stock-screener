@@ -10,8 +10,9 @@ accumulatedTradingVolume)만 읽는지 고정한다.
 - 2026-12-17 삼성전자: closePrice 180,800 (NXT overPrice 180,900 — 섞이면 안 된다)
 - 2026-12-17 SK하이닉스: closePrice 1,245,000
 - 거래정지 등으로 시가·고가·저가·거래량이 '-' 인 종목: 종가만 덮어쓴다
-- 직전 거래일 종가는 (closePrice - compareToPreviousClosePrice)로 역산해 3% 넘게
-  어긋날 때만 보정한다(2026-12-16 삼성전자: 일별 시세 174,800 / 역산 174,000 → 0.46% 차이로 유지)
+- 지난 거래일 행은 네이버 일별 시세([KRX] 일별 종가)를 그대로 쓴다 — (closePrice -
+  compareToPreviousClosePrice) 역산값은 실측에서 2,321종목 중 72종목이 3% 넘게 어긋나
+  (2026-12-16 TCC스틸 일별 11,750 vs 역산 10,280) 보정에 쓰지 않는다.
 
 실행: python scripts/test_krx_naver.py
 """
@@ -200,41 +201,16 @@ class OverridesTest(unittest.TestCase):
         self.assertEqual(update_data.build_krx_overrides({}, "20261217"), ({}, "unreachable", 0))
 
 
-class PrevCandidateTest(unittest.TestCase):
-    def test_prev_trading_ymd(self):
-        self.assertEqual(update_data.prev_trading_ymd("20261217"), "20261216")   # 목 → 수
-        self.assertEqual(update_data.prev_trading_ymd("20261221"), "20261218")   # 월 → 금
-        self.assertEqual(update_data.prev_trading_ymd("20261214"), "20261211")   # 월 → 금
-
-    def test_candidates(self):
-        qs = {q["code"]: q for q in (update_data.parse_naver_krx_item(SAMSUNG_1217),
-                                     update_data.parse_naver_krx_item(HYNIX_1217))}
-        cand = update_data.build_krx_prev_candidates(qs, "20261217")
-        self.assertEqual(cand, {"005930": 174000.0, "000660": 1176000.0})
-        # 기준일이 다르면 역산값도 쓰지 않는다.
-        self.assertEqual(update_data.build_krx_prev_candidates(qs, "20261218"), {})
-
-
 class ApplyCloseTest(unittest.TestCase):
     """행 [날짜, 종가, 거래량, 시가, 고가, 저가] 덮어쓰기."""
 
     def setUp(self):
-        self._save = (dict(update_data.KRX_OVERRIDE), update_data.KRX_PREV_YMD,
-                      dict(update_data.KRX_PREV_CANDIDATE), list(update_data.KRX_PREV_HEALED))
+        self._save = dict(update_data.KRX_OVERRIDE)
         update_data.KRX_OVERRIDE.clear()
-        update_data.KRX_PREV_YMD = ""
-        update_data.KRX_PREV_CANDIDATE.clear()
-        update_data.KRX_PREV_HEALED.clear()
 
     def tearDown(self):
-        ov, ymd, cand, healed = self._save
         update_data.KRX_OVERRIDE.clear()
-        update_data.KRX_OVERRIDE.update(ov)
-        update_data.KRX_PREV_YMD = ymd
-        update_data.KRX_PREV_CANDIDATE.clear()
-        update_data.KRX_PREV_CANDIDATE.update(cand)
-        update_data.KRX_PREV_HEALED.clear()
-        update_data.KRX_PREV_HEALED.extend(healed)
+        update_data.KRX_OVERRIDE.update(self._save)
 
     def test_exact_ohlc_overrides_nxt_row(self):
         # NXT 가 섞인 당일 행(종가 180,900)을 KRX 정규장 값으로 바꾼다.
@@ -260,24 +236,14 @@ class ApplyCloseTest(unittest.TestCase):
         update_data.apply_krx_close("020560", rows)
         self.assertEqual(rows[0][1], 1000.0)
 
-    def test_prev_heal_only_above_tolerance(self):
-        # 2026-12-16 삼성전자: 일별 시세 174,800 vs 역산 174,000 = 0.46% → 유지
-        update_data.KRX_PREV_YMD = "20261216"
-        update_data.KRX_PREV_CANDIDATE["005930"] = 174000.0
-        rows = [["20261216", 174800.0, 16392468.0, 167500.0, 175100.0, 166700.0]]
+    def test_previous_day_row_untouched(self):
+        # 2026-12-16 일별 시세(174,800)는 그대로 둔다 — 역산값 174,000 으로 덮지 않는다.
+        rows = [["20261216", 174800.0, 16392468.0, 167500.0, 175100.0, 166700.0],
+                ["20261217", 180800.0, 17538816.0, 180700.0, 181000.0, 176200.0]]
+        update_data.KRX_OVERRIDE["20261217"] = {"005930": (180800, 17538816, 180700, 181000, 176200)}
         update_data.apply_krx_close("005930", rows)
-        self.assertEqual(rows[0][1], 174800.0)
-        self.assertEqual(update_data.KRX_PREV_HEALED, [])
-
-    def test_prev_heal_when_grossly_wrong(self):
-        # 하루치가 통째로 어긋난 경우(예: 잠정 스냅샷)만 역산값으로 보정한다.
-        update_data.KRX_PREV_YMD = "20261216"
-        update_data.KRX_PREV_CANDIDATE["005930"] = 174000.0
-        rows = [["20261216", 190000.0, 1.0, 190000.0, 190000.0, 190000.0]]
-        update_data.apply_krx_close("005930", rows)
-        self.assertEqual(rows[0][1], 174000.0)
-        self.assertAlmostEqual(rows[0][3], 190000.0 * 174000.0 / 190000.0)
-        self.assertEqual(update_data.KRX_PREV_HEALED, ["005930"])
+        self.assertEqual(rows[0], ["20261216", 174800.0, 16392468.0, 167500.0, 175100.0, 166700.0])
+        self.assertEqual(rows[1][1], 180800.0)
 
     def test_nothing_to_do(self):
         rows = [["20261217", 1000.0, 100.0, 990.0, 1010.0, 980.0]]

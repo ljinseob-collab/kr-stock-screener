@@ -242,17 +242,12 @@ NAVER_KRX_WORKERS = 5       # 배치 동시 요청 수
 KRX_PROBE_CODES = ("005930", "000660", "035420")   # 세션 확인용 대표 종목
 KRX_WAIT_DEFAULT = 0        # 당일 세션 마감 반영을 기다리는 시간(초) — 워크플로에서 지정
 KRX_POLL_SECONDS = 30
-# 전일 종가 자체 점검: 다음 거래일 응답의 (closePrice - compareToPreviousClosePrice)로
-# 전일 정규장 종가를 역산해, 일별 시세와 이 비율(%) 넘게 어긋나면 역산값으로 보정한다.
-KRX_PREV_TOL_PCT = 3.0
-
 # main() 이 채우는 전역: {ymd: {code: (종가, 거래량, 시가, 고가, 저가)}} — 당일 행 덮어쓰기용
 #   거래량·시가·고가·저가가 None 이면 일별 시세 값을 그대로 두고 종가만 바꾼다.
+#   지난 거래일 행은 건드리지 않는다 — 그 값은 네이버 일별 시세(=사용자가 네이버에서 보는
+#   [KRX] 일별 종가)이고, (closePrice - compareToPreviousClosePrice) 역산값은
+#   2026-12-17 실측에서 2,321종목 중 72종목이 3% 넘게 어긋나(소형주일수록 크다) 보정에 쓸 수 없다.
 KRX_OVERRIDE: Dict[str, Dict[str, tuple]] = {}
-# 전일 자체 점검용: 역산한 전일 종가(KRX_PREV_CANDIDATE)와 그 날짜, 보정한 종목
-KRX_PREV_YMD = ""
-KRX_PREV_CANDIDATE: Dict[str, float] = {}
-KRX_PREV_HEALED: List[str] = []
 
 
 def _env_int(name: str, default: int) -> int:
@@ -612,26 +607,6 @@ def build_krx_overrides(quotes: Dict[str, Dict[str, Any]], end: str
     return {end: per}, "ok", len(per)
 
 
-def prev_trading_ymd(ymd: str) -> str:
-    """직전 평일(휴장일은 달력으로 알 수 없어, 그 날 행이 없으면 보정도 없다)."""
-    d = datetime.strptime(ymd, "%Y%m%d").date() - timedelta(days=1)
-    while d.weekday() >= 5:
-        d -= timedelta(days=1)
-    return d.strftime("%Y%m%d")
-
-
-def build_krx_prev_candidates(quotes: Dict[str, Dict[str, Any]], end: str) -> Dict[str, float]:
-    """다음 거래일 응답에서 역산한 직전 거래일 정규장 종가(순수 함수).
-
-    closePrice - compareToPreviousClosePrice = 직전 거래일 KRX 정규장 종가.
-    """
-    out: Dict[str, float] = {}
-    for code, q in quotes.items():
-        if q["ymd"] == end and q.get("prev"):
-            out[code] = float(q["prev"])
-    return out
-
-
 def apply_krx_close(code: str, rows: List[List[Any]]) -> None:
     """기준일 행의 종가·거래량·시가·고가·저가를 KRX 정규장 값으로 덮어쓴다.
 
@@ -639,22 +614,12 @@ def apply_krx_close(code: str, rows: List[List[Any]]) -> None:
     평균단가·등락률이 모두 KRX 정규장 종가 기준으로 계산된다.
     KRX 정규장 시가·고가·저가를 받은 종목은 그 값을 그대로 써 캔들 모양이 NXT 가격과
     섞이지 않게 하고, 거래정지 등으로 없으면 종가 비율로 맞춘다(장악형 판정용 —
-    매물대·RSI 계산에는 쓰지 않는다).
-    직전 거래일 행은 역산값(KRX_PREV_CANDIDATE)과 KRX_PREV_TOL_PCT% 넘게 어긋날 때만
-    보정한다 — 잠정 스냅샷이 섞여 하루치가 통째로 틀어지는 경우를 잡는다.
+    매물대·RSI 계산에는 쓰지 않는다). 기준일이 아닌 행은 손대지 않는다.
     """
-    if not KRX_OVERRIDE and not KRX_PREV_YMD:
+    if not KRX_OVERRIDE:
         return
     for r in rows:
-        if KRX_PREV_YMD and r[0] == KRX_PREV_YMD:
-            cand = KRX_PREV_CANDIDATE.get(code)
-            old = float(r[1]) if r[1] else 0.0
-            if (cand and old > 0
-                    and abs(old - cand) / max(old, cand) * 100.0 > KRX_PREV_TOL_PCT):
-                _set_krx_row(r, cand)
-                KRX_PREV_HEALED.append(code)
-            continue
-        per_day = KRX_OVERRIDE.get(r[0]) if KRX_OVERRIDE else None
+        per_day = KRX_OVERRIDE.get(r[0])
         if not per_day:
             continue
         hit = per_day.get(code)
@@ -1853,7 +1818,6 @@ def main() -> int:
     #   캐시 CSV 의 확정 커밋(21:00 KST)을 기다릴 필요가 없다. 아직 그날 세션이 없으면
     #   (--krx-wait 초까지 기다린 뒤) 네이버가 주는 마지막 세션 날짜로 기준일을 맞춘다.
     # ----------------------------------------------------------------
-    global KRX_PREV_YMD
     krx_status = "skipped"
     krx_session_ymd = ""          # 네이버가 보고한 마지막 KRX 정규장 세션 날짜
     if args.no_krx:
@@ -1938,13 +1902,9 @@ def main() -> int:
         else:
             log(f"[KRX] ! {_ymd_iso(end)} KRX 정규장 마감치를 받지 못했습니다({krx_status})"
                 " — 일별 시세 값으로 수집")
-        # 전일 종가 자체 점검: 다음 거래일 응답의 (종가 - 전일대비)로 역산한 전일 정규장 종가
-        KRX_PREV_YMD = prev_trading_ymd(end)
-        KRX_PREV_CANDIDATE.clear()
-        KRX_PREV_CANDIDATE.update(build_krx_prev_candidates(krx_quotes, end))
-        KRX_PREV_HEALED.clear()
-        log(f"[KRX] 전일({_ymd_iso(KRX_PREV_YMD)}) 종가 역산 점검 대상 "
-            f"{len(KRX_PREV_CANDIDATE):,}종목 (허용 오차 {KRX_PREV_TOL_PCT}%)")
+        # 지난 거래일 행은 네이버 일별 시세(=네이버 [KRX] 일별 종가)를 그대로 쓴다.
+        prev_cand = sum(1 for q in krx_quotes.values() if q["ymd"] == end and q.get("prev"))
+        log(f"[KRX] 지난 거래일 행은 네이버 일별 시세 유지 (전일 종가 역산 가능 {prev_cand:,}종목)")
 
     results: Dict[str, Dict[str, Any]] = {}
     failed: List[Dict[str, str]] = []
@@ -2007,11 +1967,6 @@ def main() -> int:
             log(f"  ! 주요 수익원 보완 실패: {exc}")
 
     log(f"[4/4] 결과 저장")
-    if KRX_PREV_HEALED:
-        log(f"[KRX] 전일({_ymd_iso(KRX_PREV_YMD)}) 종가 역산값과 {KRX_PREV_TOL_PCT}% 넘게"
-            f" 어긋나 보정한 종목 {len(KRX_PREV_HEALED):,}개: "
-            + ", ".join(sorted(KRX_PREV_HEALED)[:10])
-            + (" 외" if len(KRX_PREV_HEALED) > 10 else ""))
 
     # 상세 화면용 공시·뉴스는 종목별로 떼어내 16개 파일로 나눠 저장 (지연 로드)
     extras: Dict[str, Dict[str, Any]] = {}
@@ -2072,12 +2027,6 @@ def main() -> int:
                 "corrected_count": sum(len(v) for v in KRX_OVERRIDE.values()),
                 "corrected_as_of": f"{as_of[:4]}-{as_of[4:6]}-{as_of[6:8]}" in [
                     f"{d[:4]}-{d[4:6]}-{d[6:8]}" for d in KRX_OVERRIDE],
-                "prev_check": {
-                    "date": _ymd_iso(KRX_PREV_YMD) if KRX_PREV_YMD else None,
-                    "candidates": len(KRX_PREV_CANDIDATE),
-                    "tolerance_pct": KRX_PREV_TOL_PCT,
-                    "healed": len(KRX_PREV_HEALED),
-                },
             },
             "guard": {
                 "kst_now": guard_now.isoformat(timespec="seconds"),
@@ -2100,7 +2049,7 @@ def main() -> int:
                 "영업이익·순이익은 네이버 금융 연간 확정 실적(최근 3개 사업연도)입니다.",
                 "배당은 최근 확정 사업연도 주당배당금(dps)과 그 배당금을 현재가로 나눈 배당수익률(dy)입니다.",
                 "등락률(chg)은 일별 종가의 최근 두 거래일(전일 종가 대비) 기준이며, 코스피200(k200)은 네이버 금융 코스피200 구성종목 기준입니다.",
-                "기준일(as_of)은 KRX 정규장 마감(15:30) 뒤 확정 종가 기준으로 반영하며, 15:40~20:00 NXT(넥스트레이드) 애프터마켓 가격은 쓰지 않습니다. 당일 행은 네이버 증권 실시간 시세의 KRX 정규장 값(closePrice·openPrice·highPrice·lowPrice·accumulatedTradingVolume)으로 덮어써 NXT 값(overMarketPriceInfo)과 섞이지 않게 합니다. 직전 거래일 종가는 다음 거래일 시세의 (종가 - 전일대비)로 역산해 3% 넘게 어긋나는 종목만 보정합니다.",
+                "기준일(as_of)은 KRX 정규장 마감(15:30) 뒤 확정 종가 기준으로 반영하며, 15:40~20:00 NXT(넥스트레이드) 애프터마켓 가격은 쓰지 않습니다. 당일 행은 네이버 증권 실시간 시세의 KRX 정규장 값(closePrice·openPrice·highPrice·lowPrice·accumulatedTradingVolume)으로 덮어써 NXT 값(overMarketPriceInfo)과 섞이지 않게 합니다. 지난 거래일 종가는 네이버 일별 시세의 [KRX] 일별 종가를 그대로 씁니다.",
                 "최근 공시·뉴스는 상세 화면에서만 지연 로드하며(data/extras/{n}.json), 네이버 금융 제공 기준입니다.",
                 "주요 수익원(revShort)·사업 구조(revDetail)·홈페이지(w)는 WISEfn 기업모니터 기업개요와 주요제품 매출구성, 네이버 금융 업종 분류를 정리한 것으로, 상세 화면에서 지연 로드합니다.",
             ],
