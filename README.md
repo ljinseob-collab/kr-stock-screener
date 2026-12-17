@@ -79,7 +79,7 @@
 | 국내 연간 영업이익·당기순이익 | 네이버 금융 `m.stock.naver.com/api/stock/{code}/finance/annual` (확정 실적) |
 | 국내 주당배당금(연간) | 같은 연간 실적 응답의 `주당배당금` 행 — 가장 최근 **확정** 사업연도 값 |
 | 국내 최근 공시·뉴스 | 네이버 금융 disclosure · news API |
-| 국내 당일 종가(KRX 정규장) | `FinanceData/fdr_krx_data_cache` 의 `data/listing/krx/{날짜}.csv` — KRX 정규장 확정 종가·거래량(전종목) |
+| 국내 당일 종가(KRX 정규장) | 네이버 증권 실시간 시세 `polling.finance.naver.com/api/realtime/domestic/stock/{코드,..}` — 응답의 KRX 정규장 칸(`closePrice`·`openPrice`·`highPrice`·`lowPrice`·`accumulatedTradingVolume`)만 사용 |
 | **미국** 종목 목록 | S&P 500·S&P 400 — Wikipedia 구성종목 표 (+실패 시 GitHub datasets CSV), NASDAQ 100 — slickcharts |
 | 미국 5년 일별 시세·배당 | Yahoo Finance chart API (`range=5y`, 수정주가 adjclose·거래량·배당 이벤트) |
 | 미국 연간 영업이익·당기순이익 | Yahoo Finance fundamentals-timeseries (`annualOperatingIncome`·`annualNetIncome`) |
@@ -110,15 +110,17 @@
 
 | 시각(KST) | cron(UTC) | 역할 |
 |---|---|---|
-| 22:47 | `47 13 * * 1-5` | KRX 정규장 확정치가 올라온 뒤 하루 한 번 갱신(국내 + 미국) |
+| 22:47 | `47 13 * * 1-5` | 하루 한 번 갱신(국내 + 미국). KRX 정규장 종가는 네이버에서 직접 받으므로 장 마감(15:30) 뒤 어느 때 돌려도 그날 값이 들어갑니다 |
 
-- **가격 기준은 KRX 정규장 종가**입니다. 네이버 일별 시세의 당일 행은 15:40~20:00 **NXT(넥스트레이드) 애프터마켓 가격**이 섞여 오므로, `scripts/update_data.py`가 그날 **KRX 정규장 확정치**(`FinanceData/fdr_krx_data_cache` 의 `data/listing/krx/{날짜}.csv` — 전종목 한 파일, GitHub raw)로 당일 행의 종가·거래량을 덮어쓴 뒤 모든 지표(매물대·RSI·평균단가·등락률)를 계산합니다. KRX 자료는 `data.krx.co.kr` 가 로그인·해외 IP 차단으로 CI 에서 못 쓰여, KRX 자료로 만들어져 매일 갱신되는 이 캐시 CSV 를 씁니다.
-- KRX 확정치 공개가 늦는 날은 `KRX_WAIT`(워크플로 env, 기본 20분)까지 기다리고, 그래도 없으면 **NXT 값으로 덮어쓰지 않고** KRX 확정치가 있는 마지막 거래일까지만 반영합니다(하루 늦게라도 KRX 종가 유지). 최근 5거래일 행도 매 실행마다 KRX 확정치로 보정합니다.
+- **가격 기준은 KRX 정규장 종가**입니다. 네이버 일별 시세의 당일 행은 15:40~20:00 **NXT(넥스트레이드) 애프터마켓 가격**이 섞일 수 있어, `scripts/update_data.py`가 그날 **네이버 증권 KRX 정규장 시세**로 당일 행의 종가·거래량·시가/고가/저가를 덮어쓴 뒤 모든 지표(매물대·RSI·평균단가·등락률)를 계산합니다.
+- 원천은 네이버 실시간 시세(`polling.finance.naver.com`, 50종목씩 배치)입니다. 이 응답은 **KRX 정규장**(`closePrice`·`openPrice`·`highPrice`·`lowPrice`·`accumulatedTradingVolume`)과 **NXT 애프터마켓**(`overMarketPriceInfo`), **통합**(`integratedPriceInfo`) 값을 따로 주므로 정규장 칸만 씁니다(2026-12-17 삼성전자 `closePrice` 180,800 vs NXT `overPrice` 180,900).
+- 정규장이 마감(`marketStatus == CLOSE`)되고 `localTradedAt`이 그날이면 **바로 그날 종가로 반영**하므로, 예전처럼 FinanceData 캐시 CSV의 확정 커밋(21:00 KST)을 기다리지 않습니다. 네이버가 아직 그날 세션을 안 주면 `KRX_WAIT`(워크플로 env, 초)까지 기다리고, 그래도 없으면 **NXT 값으로 덮어쓰지 않고** 마지막 KRX 세션 날짜까지만 반영합니다.
+- **직전 거래일 점검**: 그날 응답의 `closePrice - compareToPreviousClosePrice`로 전일 정규장 종가를 역산해, 일별 시세와 **3% 넘게 어긋나는 종목만** 역산값으로 보정합니다(`KRX_PREV_TOL_PCT`). 2026-12-16 삼성전자처럼 잠정 스냅샷이 섞여 하루치가 통째로 틀어지는 경우를 잡습니다.
 - GitHub Actions 의 `schedule` 은 정시(`:00`)에 전 세계 크론이 몰려 **10시간 넘게 지연되거나 아예 누락**되기도 합니다. 이 저장소도 2026-12-01~12-11 기록에서 08:00 UTC 예정 실행이 1.5~17시간 늦게 뜨거나 빠지는 일이 반복되어, 정각을 피한 47분(UTC 13:47 = **22:47 KST**)에 하루 한 번만 걸도록 정리했습니다. 원래는 16:17(장 마감 직후)이었는데, KRX 확정치 CSV 업로드가 최근 21:56~22:38 로 늦어 당일 확정치를 못 받는 날이 많아, 확정치가 올라온 뒤인 **밤 22:47**로 옮겼습니다. 그 한 번마저 지연되면 그날 값은 다음 실행 때 함께 갱신되며, 급하면 **Actions → Run workflow** 로 직접 돌리면 됩니다.
-- **확정치 vs 잠정치**: `FinanceData` 캐시 CSV 는 마감 직후 **잠정치**로 먼저 커밋되고 KRX 확정치가 공개되면 같은 파일이 다시 커밋됩니다(2026-12-11: 16:54 잠정 → 22:38 확정, 2026-12-15: 21:26 확정). 그래서 `scripts/update_data.py` 는 **기준일(당일 쓸 종가)은 21:00 KST 이후 커밋**된 파일만 확정치로 인정하고(`KRX_FRESH_FROM`, 2026-12-12 에 15:40 → 22:00 강화, 2026-12-16 에 22:00 → 21:00 완화 — 21시대 확정 커밋을 잠정치로 오인해 그날 종가를 건너뛰던 문제), 그 전 커밋이면 잠정치를 쓰지 않고 KRX 확정치가 있는 마지막 거래일까지만 반영합니다. 마감 직후 잠정 커밋은 13:47~18:46 에 올라오므로 21:00 전 커밋은 여전히 걸립니다. 지난 거래일 보정(`KRX_HEAL_DAYS`)은 그날이 이미 지났으므로 **마감 후(15:40~) 커밋**이면 그날의 마지막 값으로 인정합니다(`KRX_PAST_FROM`).
+- **이전 방식(2026-12-18 폐기)**: `FinanceData/fdr_krx_data_cache` 의 `data/listing/krx/{날짜}.csv` 를 21:00 KST 이후 커밋만 확정치로 인정해 썼습니다. 이 파일은 마감 직후 **잠정 스냅샷**이 확정치로 남는 날이 있어 2026-12-16 삼성전자가 174,100(네이버 KRX 종가 174,800)으로 어긋났고, 확정 커밋을 기다리는 사이 당일 갱신이 밀렸습니다(2026-12-17 `meta.as_of`가 12-16에 머묾). 그래서 네이버 KRX 시세 직수집으로 바꿨습니다.
 - 중복 실행은 스크립트가 **"이미 최신 기준일" 가드**로 몇 초 만에 건너뜁니다(같은 거래일을 두 번 수집·커밋하지 않음). 강제로 다시 돌리려면 수동 실행에서 `force`를 켜거나 `--force`를 줍니다.
 - **장중 데이터 오염 방지**: 크론이 지연되어 한국 장중(09:~15:30)에 실행되더라도 당일 미완성 장중 봉을 쓰지 않고 **마지막 확정 거래일 종가까지만** 수집합니다. `as_of`·성과 이력(`history/*.json`, `performance.json`)도 같은 날짜로 제한됩니다(`scripts/market_guard.py`). 미국 데이터도 뉴욕시간 16:00 마감 기준으로 동일하게 막습니다.
-- 참고: 네이버 일별 시세·다음 금융·네이버 모바일 API 모두 15:30 이후 당일 행에 NXT 가격이 섞입니다(`nxt=0`·`exchange=KRX` 같은 KRX 전용 파라미터는 없습니다). 그래서 KRX 정규장 확정치를 따로 받아 덮어쓰며, 화면 하단에도 "KRX 정규장 종가 기준"으로 표시합니다. (`--no-krx` 로 보정을 끄면 네이버 값 그대로입니다.)
+- 참고: 네이버 일별 시세·다음 금융 API의 당일 행에는 15:40~20:00 NXT 가격이 섞일 수 있습니다(`nxt=0`·`exchange=KRX` 같은 KRX 전용 파라미터는 없습니다). 그래서 KRX 정규장 시세를 따로 받아 덮어쓰며, 화면 하단에도 "KRX 정규장 종가 기준"으로 표시합니다. (`--no-krx` 로 보정을 끄면 네이버 일별 시세 그대로입니다.)
 
 > 데이터를 매일 커밋하면 저장소가 하루 약 1MB씩 커집니다. 갱신은 하되 커밋은 남기지 않으려면
 > 워크플로우의 "데이터 커밋" 스텝을 빼고, 배포용 아티팩트 업로드·배포 스텝을 추가하면 됩니다.
@@ -160,12 +162,12 @@ python -m http.server 8000 --directory docs
 | `--force` | 이미 최신 기준일이어도 강제로 다시 수집 |
 | `--now ISO8601` | 현재 시각 강제 지정(장중/장후 분기 테스트용) |
 | `--no-krx` | KRX 정규장 종가 보정 생략(네이버 값 그대로 — NXT 애프터마켓이 섞임) |
-| `--krx-wait N` | 당일 KRX 정규장 확정치를 기다리는 시간(초, 기본 0, 환경변수 `KRX_WAIT`) |
+| `--krx-wait N` | 네이버에 당일 KRX 정규장 마감 시세가 올라올 때까지 기다리는 시간(초, 기본 0, 환경변수 `KRX_WAIT`) |
 
 `update_us_data.py` 는 미국장 최근 거래일이 이미 저장된 `us_meta.json` 기준일과 같으면 건너뜁니다(주말·휴장일).
 `--force` 로 강제 갱신하고, `--no-news` 로 뉴스·수익원 상세 수집을 생략할 수 있습니다.
 
-장중 오염 가드는 `python scripts/test_market_guard.py` 로 확인할 수 있습니다(네트워크 불필요).
+장중 오염 가드는 `python scripts/test_market_guard.py`, KRX 정규장 시세 파싱·보정은 `python scripts/test_krx_naver.py` 로 확인할 수 있습니다(네트워크 불필요).
 로스 카메론 지표는 `scripts/cameron.py` 한 곳에서 계산하고 `python scripts/test_cameron.py` 로 확인합니다(네트워크 불필요).
 신호가 있는 종목에만 `cameron` 필드를 넣습니다 — `db`(쌍바닥 confirmed/setup)·`dt`(쌍봉)·`dm`(다이버전스+MACD)·`e`/`sl`/`t2`(진입·손절·목표가).
 
