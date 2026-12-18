@@ -4,7 +4,7 @@
 
 워크플로우(.github/workflows/daily-update.yml)의 테스트 스텝이 이 파일명을 부르고 있고,
 Pickle GitHub App 에는 workflows 권한이 없어 워크플로우 파일을 고칠 수 없어 남겨 둔다.
-내용은 새 테스트(test_krx_naver.py, 24개)를 그대로 돌린다.
+내용은 새 테스트(test_krx_naver.py)를 그대로 돌린다.
 
 실행: python scripts/test_krx_fresh.py   (== python scripts/test_krx_naver.py)
 """

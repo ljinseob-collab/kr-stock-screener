@@ -223,30 +223,33 @@ FDR_LISTING_CSV = ("https://raw.githubusercontent.com/FinanceData/fdr_krx_data_c
 LISTING_FALLBACK_DAYS = 10   # 대체 상장목록을 며칠 전까지 거슬러 찾을지
 
 # ----------------------------------------------------------------------------
-# KRX 정규장 종가 (NXT 애프터마켓 제외) — 네이버 증권 [KRX] 시세 직수집
-#   네이버 일별 시세(siseJson)의 당일 행은 15:30 정규장이 끝난 뒤 15:40~20:00
-#   NXT(넥스트레이드) 애프터마켓 가격이 섞일 수 있어, 당일 행은 KRX 정규장 시세로
-#   덮어쓴다. 원천은 네이버 증권 실시간 시세(polling.finance.naver.com)다 — 이 응답은
-#     · closePrice·openPrice·highPrice·lowPrice·accumulatedTradingVolume → KRX 정규장
-#     · overMarketPriceInfo           → NXT 애프터마켓
-#     · integratedPriceInfo           → 통합(KRX+NXT)
-#   를 따로 주므로 정규장 칸만 읽으면 NXT 가 섞이지 않는다.
-#   (2026-12-17 삼성전자 closePrice 180,800 vs NXT overPrice 180,900)
-#   FinanceData 캐시 CSV 는 더 이상 쓰지 않는다 — 마감 직후 잠정 스냅샷이 확정치로
-#   남아 2026-12-16 삼성전자가 174,100(네이버 KRX 종가 174,800)으로 어긋났고, 확정
-#   커밋을 21:00 KST 까지 기다려야 해 당일 반영이 밀렸다(2026-12-17 갱신 누락).
-#   네이버는 정규장 마감 직후 그 세션의 KRX 종가를 주므로 기다릴 필요가 없다.
-NAVER_KRX_BATCH_URL = "https://polling.finance.naver.com/api/realtime/domestic/stock/{codes}"
-NAVER_KRX_BATCH = 50        # 한 요청에 넣는 종목 수(네이버가 50개까지 한 번에 응답)
-NAVER_KRX_WORKERS = 5       # 배치 동시 요청 수
+# KRX 정규장 종가 (NXT 애프터마켓 제외) — 네이버 증권 [KRX] 일별 시세 직수집
+#   네이버 증권 모바일(m.stock.naver.com)이 종목 화면의 KRX/NXT 전환에서 KRX 를
+#   골랐을 때 부르는 일별 시세 API(front-api/stock/domestic/price/list?exchangeType=KRX)를
+#   그대로 쓴다. 응답 한 행에 두 종가가 함께 온다 —
+#     · regularMarketClosingPrice → KRX 정규장 종가 (이것만 쓴다)
+#     · closingPrice              → NXT 애프터마켓까지 반영된 통합 종가 (쓰지 않는다)
+#     · openingPrice·highPrice·lowPrice·tradingVolume → KRX 정규장 값
+#   15:40~20:00 NXT 애프터마켓 진행 중에도 이 API 는 그날 KRX 정규장 종가를 즉시 준다.
+#   (2026-12-18 18:33 실측 삼성전자: regularMarketClosingPrice 178,100 vs 통합 closingPrice
+#    178,600 · polling.finance.naver.com closePrice 178,600)
+#   polling.finance.naver.com/api/realtime/domestic/stock 은 애프터마켓 동안 closePrice
+#   자체가 NXT 통합가로 움직여 쓸 수 없다(2026-12-18 16:37 177,800 → 18:32 178,600).
+#   응답은 종목당 최근 거래일 NAVER_KRX_PRICE_SIZE(=10)일치를 담으므로, 최근 거래일들의
+#   정규장 종가도 함께 보정한다 — 일별 시세(siseJson)의 지난 날 종가도 통합가라 그대로 두면
+#   전일 대비 등락률·RSI 가 통합가 기준이 된다(2026-12-17 005930: 통합 180,800 vs 정규장
+#   179,000 · 12-16 통합 174,800 vs 정규장 174,000). 역산(closePrice -
+#   compareToPreviousClosePrice) 같은 추정값은 쓰지 않는다(2026-12-17 72종목 3%+ 오차).
+NAVER_KRX_PRICE_URL = "https://m.stock.naver.com/front-api/stock/domestic/price/list"
+NAVER_KRX_PRICE_SIZE = 10   # 종목당 받는 최근 거래일 수 — 이 기간의 정규장 종가를 함께 보정
+NAVER_KRX_WORKERS = 6       # 동시 요청 수
 KRX_PROBE_CODES = ("005930", "000660", "035420")   # 세션 확인용 대표 종목
-KRX_WAIT_DEFAULT = 0        # 당일 세션 마감 반영을 기다리는 시간(초) — 워크플로에서 지정
+# 정규장 마감(15:30) + 반영 여유(5분). 이 시각 전에는 당일 행을 확정 종가로 보지 않는다.
+KRX_REGULAR_SETTLE = (15, 35)
+KRX_WAIT_DEFAULT = 0        # 당일 세션 확정을 기다리는 시간(초) — 워크플로에서 지정
 KRX_POLL_SECONDS = 30
-# main() 이 채우는 전역: {ymd: {code: (종가, 거래량, 시가, 고가, 저가)}} — 당일 행 덮어쓰기용
+# main() 이 채우는 전역: {ymd: {code: (종가, 거래량, 시가, 고가, 저가)}} — 최근 거래일 행 덮어쓰기용
 #   거래량·시가·고가·저가가 None 이면 일별 시세 값을 그대로 두고 종가만 바꾼다.
-#   지난 거래일 행은 건드리지 않는다 — 그 값은 네이버 일별 시세(=사용자가 네이버에서 보는
-#   [KRX] 일별 종가)이고, (closePrice - compareToPreviousClosePrice) 역산값은
-#   2026-12-17 실측에서 2,321종목 중 72종목이 3% 넘게 어긋나(소형주일수록 크다) 보정에 쓸 수 없다.
 KRX_OVERRIDE: Dict[str, Dict[str, tuple]] = {}
 
 
@@ -469,12 +472,9 @@ def fetch_daily(code: str, start: str, end: str) -> List[List[Any]]:
 
 
 # ----------------------------------------------------------------------------
-# 2-1) KRX 정규장 확정 종가 (NXT 애프터마켓 제외) — 네이버 증권 직수집
-#   네이버 실시간 시세 응답(polling.finance.naver.com)은 같은 종목에 대해
-#     · closePrice·openPrice·highPrice·lowPrice·accumulatedTradingVolume → KRX 정규장
-#     · overMarketPriceInfo  → NXT 애프터마켓
-#     · integratedPriceInfo  → 통합(KRX+NXT)
-#   를 따로 준다. 여기서는 정규장 칸만 읽는다.
+# 2-1) KRX 정규장 확정 종가 (NXT 애프터마켓 제외) — 네이버 증권 [KRX] 일별 시세
+#   m.stock.naver.com/front-api/stock/domestic/price/list?code={code}&exchangeType=KRX
+#   응답의 regularMarketClosingPrice(정규장 종가)만 쓴다. closingPrice 는 NXT 통합가.
 # ----------------------------------------------------------------------------
 
 def _ymd_iso(ymd: str) -> str:
@@ -495,116 +495,164 @@ def _naver_num(v: Any) -> Optional[float]:
         return None
 
 
-def parse_naver_krx_item(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """네이버 실시간 시세 응답 1건 → KRX 정규장 시세(순수 함수·테스트용).
+def parse_krx_price_items(items: Any, code: str) -> Dict[str, Dict[str, Any]]:
+    """네이버 증권 KRX 일별 시세(price/list) 응답 items → {ymd: KRX 정규장 시세}(순수 함수·테스트용).
 
-    NXT 애프터마켓(overMarketPriceInfo)·통합(integratedPriceInfo) 값은 읽지 않는다.
-    거래정지 등으로 시가·고가·저가·거래량이 '-' 이면 그 칸만 None 으로 둔다
-    (종가는 있어도 덮어쓸 수 있게).
+    종가는 regularMarketClosingPrice 만 읽는다. 같은 행의 closingPrice 는 NXT 애프터마켓까지
+    반영된 통합 종가라 쓰지 않는다. 거래정지 등으로 시가·고가·저가·거래량이 '-' 이면 그 칸만
+    None 으로 둔다(종가는 있어도 덮어쓸 수 있게).
 
-    반환: {code, ymd, status, close, open, high, low, vol, prev}
-      ymd   : localTradedAt 날짜(YYYYMMDD) — 그 응답이 가리키는 거래일
-      status: marketStatus('CLOSE' 등)
-      prev  : closePrice - compareToPreviousClosePrice (전일 정규장 종가 역산)
+    반환: {ymd: {code, ymd, close, open, high, low, vol}}
     """
-    code = str(item.get("itemCode") or item.get("symbolCode") or "").strip()
-    if not re.fullmatch(r"[0-9A-Z]{6}", code):
-        return None
-    close = _naver_num(item.get("closePrice"))
-    if close is None or close <= 0:
-        return None
-    m = re.match(r"(\d{4})-(\d{2})-(\d{2})", str(item.get("localTradedAt") or ""))
-    if not m:
-        return None
-    diff = _naver_num(item.get("compareToPreviousClosePrice"))
-    prev = round(close - diff) if diff else None   # 전일대비 0(거래정지 등)이면 정보 없음
-    return {
-        "code": code,
-        "ymd": f"{m.group(1)}{m.group(2)}{m.group(3)}",
-        "status": str(item.get("marketStatus") or "").upper(),
-        "close": close,
-        "open": _naver_num(item.get("openPrice")),
-        "high": _naver_num(item.get("highPrice")),
-        "low": _naver_num(item.get("lowPrice")),
-        "vol": _naver_num(item.get("accumulatedTradingVolume")),
-        "prev": prev if (prev and prev > 0) else None,
-    }
+    out: Dict[str, Dict[str, Any]] = {}
+    if not isinstance(items, list):
+        return out
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        d = str(it.get("tradingDateKst") or "")[:10]
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", d):
+            continue
+        close = _naver_num(it.get("regularMarketClosingPrice"))
+        if close is None or close <= 0:
+            continue
+        ymd = d.replace("-", "")
+
+        def nz(v: Any) -> Optional[float]:
+            # 거래정지 종목은 시가·고가·저가·거래량을 '-' 대신 '0' 으로 준다 → 없는 값으로 본다
+            x = _naver_num(v)
+            return x if (x is not None and x > 0) else None
+
+        out[ymd] = {
+            "code": code,
+            "ymd": ymd,
+            "close": close,
+            "open": nz(it.get("openingPrice")),
+            "high": nz(it.get("highPrice")),
+            "low": nz(it.get("lowPrice")),
+            "vol": nz(it.get("tradingVolume")),
+        }
+    return out
 
 
-def fetch_naver_krx_quotes(codes: List[str], log,
-                           workers: int = NAVER_KRX_WORKERS) -> Dict[str, Dict[str, Any]]:
-    """종목 코드 목록 → {code: KRX 정규장 시세}. 50개씩 묶어 동시에 받는다.
+def fetch_naver_krx_prices(codes: List[str], log,
+                           workers: int = NAVER_KRX_WORKERS
+                           ) -> Dict[str, Dict[str, Dict[str, Any]]]:
+    """종목 코드 목록 → {code: {ymd: KRX 정규장 시세}}. 종목마다 최근 NAVER_KRX_PRICE_SIZE 거래일.
 
-    한 배치가 실패해도 나머지로 진행한다(그 종목은 일별 시세 값을 그대로 쓴다).
+    한 종목이 실패해도 나머지로 진행한다(그 종목은 일별 시세 값을 그대로 쓴다).
     """
     codes = [c for c in dict.fromkeys(codes) if c]
     if not codes:
         return {}
-    batches = [codes[i:i + NAVER_KRX_BATCH] for i in range(0, len(codes), NAVER_KRX_BATCH)]
-    out: Dict[str, Dict[str, Any]] = {}
+    out: Dict[str, Dict[str, Dict[str, Any]]] = {}
     failed = 0
 
-    def one(batch: List[str]) -> List[Dict[str, Any]]:
-        url = NAVER_KRX_BATCH_URL.format(codes=",".join(batch))
+    def one(code: str) -> Dict[str, Dict[str, Any]]:
+        url = (f"{NAVER_KRX_PRICE_URL}?code={code}&exchangeType=KRX"
+               f"&size={NAVER_KRX_PRICE_SIZE}")
         r = http_get(url, referer="https://m.stock.naver.com/", timeout=25, ua=UA_MOBILE)
         if r.status_code != 200:
             raise HttpError(f"HTTP {r.status_code}")
-        data = r.json().get("datas")
-        if not isinstance(data, list) or not data:
-            raise HttpError("빈 응답", retryable=False)
-        return data
+        data = r.json()
+        res = data.get("result") if isinstance(data, dict) else None
+        items = (res or {}).get("items") if isinstance(res, dict) else None
+        if not isinstance(items, list):
+            raise HttpError("형식 오류", retryable=False)
+        return parse_krx_price_items(items, code)
 
     with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
-        futs = [ex.submit(with_retry, (lambda b=b: one(b)), 3, 0.5) for b in batches]
+        futs = {ex.submit(with_retry, (lambda c=c: one(c)), 3, 0.5): c for c in codes}
         for fut in as_completed(futs):
+            code = futs[fut]
             try:
-                for item in fut.result():
-                    q = parse_naver_krx_item(item)
-                    if q:
-                        out[q["code"]] = q
-            except Exception as exc:  # noqa: BLE001 - 배치 실패는 그 종목만 건너뛴다
+                per = fut.result()
+                if per:
+                    out[code] = per
+                else:
+                    failed += 1
+            except Exception as exc:  # noqa: BLE001 - 종목 하나 실패는 건너뛴다
                 failed += 1
-                log(f"  ! 네이버 KRX 시세 배치 실패: {type(exc).__name__}: {exc}"[:200])
-    log(f"  네이버 KRX 정규장 시세 {len(out):,}종목 수신"
-        + (f" (배치 {failed}개 실패)" if failed else ""))
+                if failed <= 10:
+                    log(f"  ! 네이버 KRX 시세 실패 {code}: {type(exc).__name__}: {exc}"[:200])
+    log(f"  네이버 KRX 정규장 시세 {len(out):,}종목 수신 (최근 {NAVER_KRX_PRICE_SIZE}거래일)"
+        + (f" (실패 {failed}개)" if failed else ""))
     return out
 
 
-def krx_session_date(quotes: Dict[str, Dict[str, Any]]) -> Tuple[Optional[str], bool]:
-    """가장 많은 종목이 보고한 세션 거래일과, 그 세션이 마감(CLOSE)됐는지.
+def krx_session_date(prices: Dict[str, Dict[str, Dict[str, Any]]]) -> Optional[str]:
+    """가장 많은 종목이 보고한 최신 거래일(YYYYMMDD). 응답이 없으면 None.
 
     같은 장의 응답이라 날짜는 하나지만, 오래된 응답이 섞이는 경우가 있어 다수결로 고른다.
     """
-    if not quotes:
-        return None, False
+    if not prices:
+        return None
     days: Dict[str, int] = {}
-    closed: Dict[str, int] = {}
-    for q in quotes.values():
-        days[q["ymd"]] = days.get(q["ymd"], 0) + 1
-        if q["status"] == "CLOSE":
-            closed[q["ymd"]] = closed.get(q["ymd"], 0) + 1
-    ymd = max(days.items(), key=lambda kv: (kv[1], kv[0]))[0]
-    return ymd, closed.get(ymd, 0) * 2 >= days[ymd]      # 절반 이상이 마감 상태
+    for per in prices.values():
+        if not per:
+            continue
+        d = max(per)
+        days[d] = days.get(d, 0) + 1
+    if not days:
+        return None
+    return max(days.items(), key=lambda kv: (kv[1], kv[0]))[0]
 
 
-def build_krx_overrides(quotes: Dict[str, Dict[str, Any]], end: str
+def krx_previous_session(prices: Dict[str, Dict[str, Dict[str, Any]]],
+                         latest: str) -> Optional[str]:
+    """latest 이전 거래일 중 가장 최근 날짜(다수결). 없으면 None."""
+    days: Dict[str, int] = {}
+    for per in prices.values():
+        if not per:
+            continue
+        prev = [d for d in per if d < latest]
+        if prev:
+            d = max(prev)
+            days[d] = days.get(d, 0) + 1
+    if not days:
+        return None
+    return max(days.items(), key=lambda kv: (kv[1], kv[0]))[0]
+
+
+def krx_session_closed(ymd: str, now_dt: datetime) -> bool:
+    """그 정규장 세션이 끝나 종가가 확정됐는지(순수 함수·테스트용).
+
+    지난 날짜면 True. 당일이면 정규장 마감(15:30) + 반영 여유(KRX_REGULAR_SETTLE=15:35) 이후 True.
+    """
+    try:
+        d = datetime.strptime(str(ymd)[:8], "%Y%m%d").date()
+    except ValueError:
+        return False
+    today_ = now_dt.date()
+    if d < today_:
+        return True
+    if d > today_:
+        return False
+    return (now_dt.hour, now_dt.minute) >= KRX_REGULAR_SETTLE
+
+
+def build_krx_overrides(prices: Dict[str, Dict[str, Dict[str, Any]]], end: str
                         ) -> Tuple[Dict[str, Dict[str, tuple]], str, int]:
-    """세션 날짜가 end 인 종목의 KRX 정규장 시세를 덮어쓰기 맵으로 만든다(순수 함수).
+    """종목별 KRX 정규장 시세에서 end 이하 최근 거래일들의 덮어쓰기 맵을 만든다(순수 함수).
 
-    반환: ({end: {code: (종가, 거래량, 시가, 고가, 저가)}}, 상태, 보정 종목 수)
-      상태: 'ok'(end 세션의 마감치를 받음) / 'not_ready'(그날 세션이 아직 없음) /
+    반환: ({ymd: {code: (종가, 거래량, 시가, 고가, 저가)}}, 상태, 보정 종목 수)
+      상태: 'ok'(end 세션의 정규장 종가 있음) / 'not_ready'(그날 세션 데이터 없음) /
             'unreachable'(아무것도 못 받음)
     """
-    if not quotes:
+    if not prices:
         return {}, "unreachable", 0
-    per: Dict[str, tuple] = {}
-    for code, q in quotes.items():
-        if q["ymd"] != end or q["status"] != "CLOSE":
+    per_day: Dict[str, Dict[str, tuple]] = {}
+    for code, per in prices.items():
+        if not per:
             continue
-        per[code] = (q["close"], q["vol"], q["open"], q["high"], q["low"])
-    if not per:
+        for ymd, q in per.items():
+            if ymd > end:
+                continue
+            per_day.setdefault(ymd, {})[code] = (
+                q["close"], q.get("vol"), q.get("open"), q.get("high"), q.get("low"))
+    if not per_day.get(end):
         return {}, "not_ready", 0
-    return {end: per}, "ok", len(per)
+    return per_day, "ok", len(per_day[end])
 
 
 def apply_krx_close(code: str, rows: List[List[Any]]) -> None:
@@ -1812,20 +1860,20 @@ def main() -> int:
              - timedelta(days=365 * args.years)).strftime("%Y%m%d")
 
     # ----------------------------------------------------------------
-    # KRX 정규장 종가 (NXT 애프터마켓 제외) — 네이버 증권 [KRX] 시세 직수집
-    #   대표 종목 몇 개로 그날 KRX 정규장이 마감(CLOSE)됐는지 먼저 확인한다. 네이버는
-    #   15:30 마감 직후부터 그 세션의 KRX 정규장 종가를 주므로, 예전처럼 FinanceData
-    #   캐시 CSV 의 확정 커밋(21:00 KST)을 기다릴 필요가 없다. 아직 그날 세션이 없으면
-    #   (--krx-wait 초까지 기다린 뒤) 네이버가 주는 마지막 세션 날짜로 기준일을 맞춘다.
+    # KRX 정규장 종가 (NXT 애프터마켓 제외) — 네이버 증권 [KRX] 일별 시세 직수집
+    #   대표 종목 몇 개의 KRX 일별 시세(regularMarketClosingPrice)로 마지막 정규장 세션 날짜를
+    #   먼저 확인한다. 그 세션이 끝났으면(지난 날짜이거나 당일 15:35 KST 이후) 바로 그날 종가로
+    #   수집한다. 아직 확정 전이면(--krx-wait 초까지 기다린 뒤) 직전 정규장 세션 날짜로 내려간다.
     # ----------------------------------------------------------------
     krx_status = "skipped"
     krx_session_ymd = ""          # 네이버가 보고한 마지막 KRX 정규장 세션 날짜
     if args.no_krx:
         log("[KRX] 정규장 종가 보정 생략(--no-krx) — 네이버 값 그대로")
     else:
-        probe = fetch_naver_krx_quotes(list(KRX_PROBE_CODES), log)
-        session, closed = krx_session_date(probe)
+        probe = fetch_naver_krx_prices(list(KRX_PROBE_CODES), log)
+        session = krx_session_date(probe)
         krx_session_ymd = session or ""
+        closed = bool(session) and krx_session_closed(session, market_guard.now(args.now))
         # 응답이 없는 때(네이버 장애)는 기다리지 않고 바로 일별 시세로 간다.
         if probe and (not closed or (session and session < end)) and args.krx_wait > 0:
             log(f"  {_ymd_iso(end)} KRX 정규장 세션 마감을 기다립니다 "
@@ -1833,9 +1881,10 @@ def main() -> int:
             deadline = time.time() + max(0, args.krx_wait)
             while (not closed or (session and session < end)) and time.time() < deadline:
                 time.sleep(KRX_POLL_SECONDS)
-                session, closed = krx_session_date(
-                    fetch_naver_krx_quotes(list(KRX_PROBE_CODES), log))
+                probe = fetch_naver_krx_prices(list(KRX_PROBE_CODES), log)
+                session = krx_session_date(probe)
                 krx_session_ymd = session or ""
+                closed = bool(session) and krx_session_closed(session, market_guard.now(args.now))
         if session and session < end:
             log(f"[KRX] 네이버가 주는 마지막 KRX 정규장 세션은 {_ymd_iso(session)} 입니다"
                 f" → 그 날짜 기준으로 수집")
@@ -1845,6 +1894,14 @@ def main() -> int:
         elif not session or not closed:
             log("[KRX] ! 네이버에서 오늘 KRX 정규장 마감 시세를 확인하지 못했습니다 — "
                 "일별 시세 값으로 수집(meta.krx.status=not_ready)")
+            # 확정 전(15:30~15:35 또는 장중)의 당일 행은 통합가로 움직이므로, 일반 실행에서는
+            # 당일 대신 직전 정규장 세션 날짜로 내려 확정 종가만 수집한다.
+            prev = krx_previous_session(probe, session) if session else None
+            if prev and not args.allow_intraday:
+                log(f"[KRX] 정규장 확정 전이므로 직전 세션 {_ymd_iso(prev)} 기준으로 수집")
+                end = prev
+                start = (datetime.strptime(end, "%Y%m%d").date()
+                         - timedelta(days=365 * args.years)).strftime("%Y%m%d")
 
     # 이미 그 거래일 데이터가 있으면 전체 수집(약 2,500종목)을 건너뛴다.
     # 크론이 겹치거나 안전장치가 수동 실행을 걸어도 중복 수집·중복 커밋을 하지 않는다.
@@ -1893,18 +1950,17 @@ def main() -> int:
     #   종목 목록을 알아야 하므로 상장 종목을 읽은 뒤에 받는다.
     # ----------------------------------------------------------------
     if not args.no_krx:
-        krx_quotes = fetch_naver_krx_quotes([u["code"] for u in universe], log)
-        krx_map, krx_status, n_fix = build_krx_overrides(krx_quotes, end)
+        krx_prices = fetch_naver_krx_prices([u["code"] for u in universe], log)
+        krx_map, krx_status, n_fix = build_krx_overrides(krx_prices, end)
         KRX_OVERRIDE.clear()
         KRX_OVERRIDE.update(krx_map)
         if krx_status == "ok":
-            log(f"[KRX] {_ymd_iso(end)} KRX 정규장 종가로 {n_fix:,}종목 보정")
+            n_rows = sum(len(v) for v in krx_map.values())
+            log(f"[KRX] {_ymd_iso(end)} KRX 정규장 종가로 {n_fix:,}종목 보정"
+                f" (최근 {len(krx_map)}거래일 {n_rows:,}건 정규장 종가 적용)")
         else:
             log(f"[KRX] ! {_ymd_iso(end)} KRX 정규장 마감치를 받지 못했습니다({krx_status})"
                 " — 일별 시세 값으로 수집")
-        # 지난 거래일 행은 네이버 일별 시세(=네이버 [KRX] 일별 종가)를 그대로 쓴다.
-        prev_cand = sum(1 for q in krx_quotes.values() if q["ymd"] == end and q.get("prev"))
-        log(f"[KRX] 지난 거래일 행은 네이버 일별 시세 유지 (전일 종가 역산 가능 {prev_cand:,}종목)")
 
     results: Dict[str, Dict[str, Any]] = {}
     failed: List[Dict[str, str]] = []
@@ -2020,11 +2076,12 @@ def main() -> int:
             "as_of_cutoff": f"{end[:4]}-{end[4:6]}-{end[6:8]}",
             "krx": {
                 "status": krx_status,
-                "source": "네이버 증권 KRX 정규장 시세(polling.finance.naver.com)",
+                "source": "네이버 증권 KRX 정규장 일별 시세(m.stock.naver.com front-api/stock/domestic/price/list?exchangeType=KRX · regularMarketClosingPrice)",
                 "price_basis": "KRX 정규장 종가" if KRX_OVERRIDE else "네이버 일별 시세",
                 "session": _ymd_iso(krx_session_ymd or end),
                 "corrected_dates": sorted(KRX_OVERRIDE),
-                "corrected_count": sum(len(v) for v in KRX_OVERRIDE.values()),
+                "corrected_count": len(KRX_OVERRIDE.get(as_of[:8], {})),
+                "corrected_rows": sum(len(v) for v in KRX_OVERRIDE.values()),
                 "corrected_as_of": f"{as_of[:4]}-{as_of[4:6]}-{as_of[6:8]}" in [
                     f"{d[:4]}-{d[4:6]}-{d[6:8]}" for d in KRX_OVERRIDE],
             },
@@ -2034,7 +2091,7 @@ def main() -> int:
                 "kr_last_settled": market_guard.kr_cutoff_iso(guard_now),
                 "intraday_blocked": bool(intraday_blocked),
             },
-            "source": "네이버 금융(일별 시세·연간 실적·배당·공시·뉴스·코스피200 구성종목·업종 분류)·네이버 증권 KRX 정규장 시세(실시간 시세 API)·KRX 상장 목록(FinanceDataReader)·WISEfn 기업모니터(기업개요·주요제품 매출구성·홈페이지)",
+            "source": "네이버 금융(일별 시세·연간 실적·배당·공시·뉴스·코스피200 구성종목·업종 분류)·네이버 증권 KRX 정규장 일별 시세(front-api/stock/domestic/price/list, regularMarketClosingPrice)·KRX 상장 목록(FinanceDataReader)·WISEfn 기업모니터(기업개요·주요제품 매출구성·홈페이지)",
             "universe": "코스피·코스닥 보통주 (ETF·ETN·스팩·리츠·우선주 제외)",
             "units": {"price": "원", "marcap": "억원", "fin": "억원", "dps": "원", "dy": "%"},
             "extra": {"shards": EXTRA_SHARDS, "disc": DISC_LIMIT, "news": NEWS_LIMIT},
@@ -2049,7 +2106,7 @@ def main() -> int:
                 "영업이익·순이익은 네이버 금융 연간 확정 실적(최근 3개 사업연도)입니다.",
                 "배당은 최근 확정 사업연도 주당배당금(dps)과 그 배당금을 현재가로 나눈 배당수익률(dy)입니다.",
                 "등락률(chg)은 일별 종가의 최근 두 거래일(전일 종가 대비) 기준이며, 코스피200(k200)은 네이버 금융 코스피200 구성종목 기준입니다.",
-                "기준일(as_of)은 KRX 정규장 마감(15:30) 뒤 확정 종가 기준으로 반영하며, 15:40~20:00 NXT(넥스트레이드) 애프터마켓 가격은 쓰지 않습니다. 당일 행은 네이버 증권 실시간 시세의 KRX 정규장 값(closePrice·openPrice·highPrice·lowPrice·accumulatedTradingVolume)으로 덮어써 NXT 값(overMarketPriceInfo)과 섞이지 않게 합니다. 지난 거래일 종가는 네이버 일별 시세의 [KRX] 일별 종가를 그대로 씁니다.",
+                "기준일(as_of)은 KRX 정규장 마감(15:30) 뒤 확정 종가 기준으로 반영하며, 15:40~20:00 NXT(넥스트레이드) 애프터마켓 가격은 쓰지 않습니다. 네이버 증권 [KRX] 일별 시세 응답의 KRX 정규장 종가(regularMarketClosingPrice)로 기준일 행을 덮어쓰고, 최근 거래일들도 함께 정규장 종가로 맞춥니다(같은 응답의 통합 종가 closingPrice 는 쓰지 않습니다).",
                 "최근 공시·뉴스는 상세 화면에서만 지연 로드하며(data/extras/{n}.json), 네이버 금융 제공 기준입니다.",
                 "주요 수익원(revShort)·사업 구조(revDetail)·홈페이지(w)는 WISEfn 기업모니터 기업개요와 주요제품 매출구성, 네이버 금융 업종 분류를 정리한 것으로, 상세 화면에서 지연 로드합니다.",
             ],
