@@ -1,26 +1,26 @@
 {
- "generated_at": "2026-12-18T18:48:14+09:00",
+ "generated_at": "2026-12-21T16:25:37+09:00",
  "count": 4,
  "failed": [
   {
    "code": "0091L0",
    "name": "엔키화이트햇",
-   "reason": "HttpError: 거래일 부족(6일)"
+   "reason": "HttpError: 거래일 부족(7일)"
+  },
+  {
+   "code": "480200",
+   "name": "인터엑스",
+   "reason": "HttpError: 거래일 부족(1일)"
   },
   {
    "code": "0012G0",
    "name": "다비오",
-   "reason": "HttpError: 거래일 부족(1일)"
-  },
-  {
-   "code": "498150",
-   "name": "엠비디",
-   "reason": "HttpError: 거래일 부족(19일)"
+   "reason": "HttpError: 거래일 부족(2일)"
   },
   {
    "code": "0175C0",
    "name": "유캐스트",
-   "reason": "HttpError: 거래일 부족(15일)"
+   "reason": "HttpError: 거래일 부족(16일)"
   }
  ]
 }
