@@ -8,6 +8,11 @@
 - 대상: 국내는 코스피200 ∪ 내 기준 전체 통과 ∪ 과매도 반등,
         미국은 나스닥100 ∪ 시총 상위 40 ∪ 내 기준 전체 통과 ∪ 과매도 반등 (핵심 약 250~350종목)
         전 종목(3,400+)을 다 만들면 용량이 커져 핵심 종목만 만든다.
+- 제외 종목 유지: 한 번이라도 만든 /stock/{CODE}/ 페이지는 대상에서 빠져도 삭제하지 않는다.
+        현재 데이터(stocks.json·us_stocks.json)에 남아 있으면 최신 수치로
+        '현재 스크리너 조건 제외' 배지를 달아 다시 만들고, 데이터에서 사라졌으면
+        마지막 HTML을 그대로 두고 상단에 '현재 데이터 없음' 배너만 끼워 넣는다.
+        제외 종목 페이지는 HTTP 200으로 유지하되 sitemap.xml에는 넣지 않는다.
 - 만드는 것: docs/stock/{CODE}/index.html, docs/stock/index.html(전체 색인),
               docs/stock/page.css, docs/data/stock_pages.json(화면이 '페이지 있음'을 아는 근거),
               docs/sitemap.xml(기존 항목 유지 + /stock/ URL 병합),
@@ -52,6 +57,10 @@ FIN_TXT = {"green": "3년 흑자", "blue": "흑자전환", "yellow": "최근 적
 FIN_ICON = {"green": "🟢", "blue": "🔵", "yellow": "🟡", "red": "🔴"}
 GA_ID = "G-15WVY98YQD"
 CF_BEACON = '{"token": "f2671113645d4e9d9a8e1013d1f53f99"}'
+EXCL_S = "<!-- excl-banner:start -->"
+EXCL_E = "<!-- excl-banner:end -->"
+KR_RULE_TXT = "코스피200 · 내 기준 전체 통과 · 과매도 반등"
+US_RULE_TXT = "나스닥100 · 시총 상위 40 · 내 기준 전체 통과 · 과매도 반등"
 
 
 # ---------------------------------------------------------------- 숫자 포맷 (docs/app.js 와 같게)
@@ -413,7 +422,44 @@ def related_picks(s, pool: list[dict], extras: dict, n: int = 6) -> list[dict]:
     return picked[:n]
 
 
-def page_html(s, market, pool, extras, as_of, as_of_kst) -> str:
+def excl_banner_html(as_of: str, market: str = "kr", absent: bool = False) -> str:
+    """스크리너 대상에서 빠진 종목 페이지 상단의 상태 배너(배지·기준일·스크리너 링크)."""
+    if absent:
+        title = "⚠️ 현재 데이터 없음 · 스크리너 조건 제외"
+        when = f"<b>{esc(as_of)}</b> 기준 마지막으로 만든 스냅샷" if as_of else "마지막으로 만든 스냅샷"
+        body = ("이 종목은 지금 스크리너 데이터에 없습니다(종목명·티커 변경, 상장폐지, 수집 대상 제외 등). "
+                f"아래 내용은 {when}이라 현재 시세와 다릅니다.")
+        cls = "card excl warn"
+    else:
+        rule = US_RULE_TXT if market == "us" else KR_RULE_TXT
+        title = "ℹ️ 현재 스크리너 조건 제외"
+        body = (f"이 종목은 <b>{esc(as_of)}</b> 종가 기준 스크리너 대상({esc(rule)})에서 빠졌습니다. "
+                "과거 검색 유입 기록을 위해 페이지는 그대로 두었으며, 아래 수치는 "
+                f"<b>{esc(as_of)}</b> 기준입니다. 조건에 다시 걸리면 자동으로 최신 수치로 바뀝니다.")
+        cls = "card excl"
+    return (f'{EXCL_S}\n  <section class="{cls}" role="note">\n'
+            f'    <b>{title}</b>\n'
+            f'    <p>{body}</p>\n'
+            f'    <a class="btn primary" href="/">현재 스크리너 보기 →</a>\n'
+            f'  </section>\n  {EXCL_E}')
+
+
+def ensure_excl_banner(txt: str, absent: bool = True) -> str:
+    """데이터에서 사라진 종목의 기존 HTML은 그대로 두고 상단 상태 배너만 끼워 넣거나 바꾼다."""
+    m = re.search(r"기준일\s+(\d{4}-\d{2}-\d{2})", txt)
+    banner = excl_banner_html(m.group(1) if m else "", market="us", absent=absent)
+    if EXCL_S in txt and EXCL_E in txt:
+        return re.sub(re.escape(EXCL_S) + r".*?" + re.escape(EXCL_E),
+                      lambda _: banner, txt, count=1, flags=re.S)
+    m2 = re.search(r'(<main>\s*<nav class="crumb">.*?</nav>)', txt, flags=re.S)
+    if m2:
+        return txt[:m2.end()] + "\n  " + banner + txt[m2.end():]
+    if "<main>" in txt:
+        return txt.replace("<main>", "<main>\n  " + banner, 1)
+    return banner + "\n" + txt
+
+
+def page_html(s, market, pool, extras, as_of, as_of_kst, excluded: bool = False) -> str:
     code = str(s.get("c"))
     name = str(s.get("n") or code)
     canonical = f"{SITE}/stock/{code}/"
@@ -433,6 +479,9 @@ def page_html(s, market, pool, extras, as_of, as_of_kst) -> str:
 
     sig = signals(s, market)
     sig_html = "".join(f'<span class="sig">{esc(t)}</span>' for t in sig) or "<span class=\"dim\">지금은 어떤 조건에도 걸리지 않았습니다.</span>"
+    banner_html = ("\n  " + excl_banner_html(as_of, market=market, absent=False)) if excluded else ""
+    excl_pill = ('\n      <span class="pill excl-pill">ℹ️ 현재 스크리너 조건 제외</span>'
+                 if excluded else "")
 
     title = f"{name}({code}) 주가·매물대·RSI·3년 실적 | {SITE_NAME}"
     desc = (f"{name}({code}) {price_of(s, market)}, 전일 대비 {chg2(s.get('chg'))}. "
@@ -551,7 +600,7 @@ def page_html(s, market, pool, extras, as_of, as_of_kst) -> str:
   </div>
 </header>
 <main>
-  <nav class="crumb"><a href="/">스크리너</a><span>›</span><a href="/stock/">종목 전체 색인</a><span>›</span><b>{esc(code)}</b></nav>
+  <nav class="crumb"><a href="/">스크리너</a><span>›</span><a href="/stock/">종목 전체 색인</a><span>›</span><b>{esc(code)}</b></nav>{banner_html}
 
   <section class="card hero">
     <div class="hero-top">
@@ -564,7 +613,7 @@ def page_html(s, market, pool, extras, as_of, as_of_kst) -> str:
         <span class="chg {updown}">{esc(chg2(s.get("chg")))} <i>전일 대비</i></span>
       </div>
     </div>
-    <div class="badges">
+    <div class="badges">{excl_pill}
       {f'<span class="pos {tier["key"]}">{tier["dot"]} 매물대 {tier["label"]} {cum_of(s):.0f}%</span>' if tier else ''}
       <span class="pill">RSI(14) <b>{rsi:.1f}</b>{arrow}</span>
       {f'<span class="fin {op["key"]}">{op["icon"]} {op["label"]}</span>' if op else ''}
@@ -606,7 +655,7 @@ def page_html(s, market, pool, extras, as_of, as_of_kst) -> str:
   {rev_block}
 
   <section class="card">
-    <h2>지금 통과한 기준</h2>
+    <h2>{'지금 걸리는 신호 (참고)' if excluded else '지금 통과한 기준'}</h2>
     <div class="sigs">{sig_html}</div>
     <details class="rules">
       <summary>기준 자세히 보기</summary>
@@ -813,6 +862,12 @@ main{max-width:900px;margin:0 auto;padding:14px 16px 40px}
 .fin.blue{color:var(--accent);background:var(--accent-soft);border-color:transparent}
 .pill.ok{color:var(--ok);background:var(--ok-soft);border-color:transparent}
 .pill b{font-variant-numeric:tabular-nums}
+.pill.excl-pill{color:var(--accent);background:var(--accent-soft);border-color:var(--accent-line);white-space:normal}
+.excl{border-color:var(--accent-line);background:var(--accent-soft)}
+.excl.warn{border-color:transparent;background:var(--mid-soft)}
+.excl b{display:block;font-size:14.5px;color:var(--ink);margin-bottom:4px}
+.excl p{font-size:12.5px;color:var(--ink2);margin:0 0 9px;line-height:1.55;word-break:keep-all}
+.excl .btn{padding:7px 12px;font-size:12.5px}
 .cta-row{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
 .btn{display:inline-block;padding:10px 16px;border-radius:10px;font-weight:750;font-size:14px;text-align:center}
 .btn.primary{background:var(--accent);color:#fff}
@@ -978,6 +1033,8 @@ def build(kr_json: Path = KR_JSON, us_json: Path = US_JSON, docs: Path = DOCS,
 
     keep: set[str] = set()
     wrote = 0
+    excl_data = 0
+    excl_kept = 0
     for market, items, extras in (("kr", kr, kr_extras), ("us", us, us_extras)):
         for s in items:
             code = str(s.get("c") or "").strip()
@@ -1009,13 +1066,37 @@ def build(kr_json: Path = KR_JSON, us_json: Path = US_JSON, docs: Path = DOCS,
 
         update_footer_link(total)
 
-        # 없어진 종목(구성종목 제외·상장폐지)의 페이지 정리
-        for d in out_dir.iterdir():
-            if d.is_dir() and d.name not in keep:
-                for f in d.iterdir():
-                    if f.is_file():
-                        f.unlink()
-                d.rmdir()
+        # 대상에서 빠진 종목 페이지는 삭제하지 않고 상태 배너를 달아 유지한다.
+        #  - 데이터에 남아 있으면 최신 수치 + '현재 스크리너 조건 제외' 배지로 다시 만든다.
+        #  - 데이터에서 사라졌으면 기존 HTML을 그대로 두고 '현재 데이터 없음' 배너만 넣는다.
+        data_by_code: dict[str, tuple[str, dict]] = {}
+        for s in kr_all:
+            c = str(s.get("c") or "").strip()
+            if c:
+                data_by_code.setdefault(c, ("kr", s))
+        for s in us_all:
+            c = str(s.get("c") or "").strip()
+            if c:
+                data_by_code.setdefault(c, ("us", s))
+        for d in sorted(out_dir.iterdir(), key=lambda p: p.name):
+            if not d.is_dir() or d.name in keep:
+                continue
+            code = d.name
+            target = d / "index.html"
+            hit = data_by_code.get(code)
+            if hit:
+                market, s = hit
+                pool = kr if market == "kr" else us
+                extras = kr_extras if market == "kr" else us_extras
+                target.write_text(
+                    page_html(s, market, pool, extras, as_of, as_of_kst, excluded=True), encoding="utf-8")
+                excl_data += 1
+            elif target.exists():
+                txt = target.read_text(encoding="utf-8")
+                new = ensure_excl_banner(txt, absent=True)
+                if new != txt:
+                    target.write_text(new, encoding="utf-8")
+                excl_kept += 1
 
         urls = [(f"{SITE}/stock/", day)] + [
             (f"{SITE}/stock/{s.get('c')}/", day) for s in (kr + us) if str(s.get("c") or "").strip()
@@ -1023,7 +1104,8 @@ def build(kr_json: Path = KR_JSON, us_json: Path = US_JSON, docs: Path = DOCS,
         SITEMAP.write_text(build_sitemap(urls, day), encoding="utf-8")
 
     return {"pages": total, "kr": len(kr), "us": len(us), "urls": total + 2,
-            "sec": time.time() - t0, "as_of": as_of_kst, "wrote": wrote}
+            "sec": time.time() - t0, "as_of": as_of_kst, "wrote": wrote,
+            "excl": excl_data, "excl_kept": excl_kept}
 
 
 def stage_in_ci(log=print) -> None:
@@ -1049,8 +1131,9 @@ def main() -> int:
     ap.add_argument("--check", action="store_true", help="파일을 쓰지 않고 결과만 확인")
     args = ap.parse_args()
     st = build(check=args.check)
-    print(f"종목 페이지 {st['pages']}장(국내 {st['kr']} · 미국 {st['us']}) · 사이트맵 {st['urls']}개 URL "
-          f"· {st['sec']:.2f}초 ({st['as_of']})")
+    print(f"종목 페이지 {st['pages']}장(국내 {st['kr']} · 미국 {st['us']}) · "
+          f"제외 유지 {st.get('excl', 0) + st.get('excl_kept', 0)}장(데이터 있음 {st.get('excl', 0)} · 데이터 없음 {st.get('excl_kept', 0)}) · "
+          f"사이트맵 {st['urls']}개 URL · {st['sec']:.2f}초 ({st['as_of']})")
     return 0
 
 

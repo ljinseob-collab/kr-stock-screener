@@ -50,6 +50,12 @@ main{max-width:900px;margin:0 auto;padding:14px 16px 40px}
 .fin.blue{color:var(--accent);background:var(--accent-soft);border-color:transparent}
 .pill.ok{color:var(--ok);background:var(--ok-soft);border-color:transparent}
 .pill b{font-variant-numeric:tabular-nums}
+.pill.excl-pill{color:var(--accent);background:var(--accent-soft);border-color:var(--accent-line);white-space:normal}
+.excl{border-color:var(--accent-line);background:var(--accent-soft)}
+.excl.warn{border-color:transparent;background:var(--mid-soft)}
+.excl b{display:block;font-size:14.5px;color:var(--ink);margin-bottom:4px}
+.excl p{font-size:12.5px;color:var(--ink2);margin:0 0 9px;line-height:1.55;word-break:keep-all}
+.excl .btn{padding:7px 12px;font-size:12.5px}
 .cta-row{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
 .btn{display:inline-block;padding:10px 16px;border-radius:10px;font-weight:750;font-size:14px;text-align:center}
 .btn.primary{background:var(--accent);color:#fff}
